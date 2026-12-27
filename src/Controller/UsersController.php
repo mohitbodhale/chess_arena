@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Rbac\RoleRegistry;
 use App\Service\Tournament\WalletService;
 use Cake\Event\EventInterface;
 
@@ -39,7 +40,14 @@ class UsersController extends AppController
 
         $liveCount = $tournaments->find('live')->count();
         $openCount = $tournaments->find('open')->count();
-        $playerCount = $users->find()->count();
+        $playerCount = $users->find()
+            ->innerJoinWith('Roles')
+            ->where(['Roles.name' => RoleRegistry::PLAYER])
+            ->count();
+        $signupBonusEnabled = (bool)$this->getTableLocator()
+            ->get('PaymentSettings')
+            ->get(1)
+            ->get('signup_bonus_enabled');
 
         $poolQuery = $tournaments->find()->where(['Tournaments.status' => 'Live']);
         $poolQuery->select(['total' => $poolQuery->func()->sum('prize_pool')]);
@@ -83,6 +91,7 @@ class UsersController extends AppController
             'prizePool' => $prizePool,
             'featured' => $featured,
             'topPlayers' => $topPlayers,
+            'signupBonusEnabled' => $signupBonusEnabled,
             'currentUser' => $this->currentUser(),
             'currentRole' => $this->currentUser()?->getRoleName(),
         ]);
@@ -98,10 +107,21 @@ class UsersController extends AppController
         $this->request->allowMethod(['get', 'post']);
 
         if ($this->request->is('post')) {
-            $email = (string)$this->request->getData('email');
+            $identifier = trim((string)(
+                $this->request->getData('identifier')
+                ?? $this->request->getData('email')
+                ?? ''
+            ));
             $password = (string)$this->request->getData('password');
             $users = $this->getTableLocator()->get('Users');
-            $user = $users->find('forAuth')->where(['email' => $email])->first();
+            $user = $users->find('forAuth')
+                ->where([
+                    'OR' => [
+                        'email' => $identifier,
+                        'username' => $identifier,
+                    ],
+                ])
+                ->first();
             if ($user !== null) {
                 $hasher = new \Authentication\PasswordHasher\DefaultPasswordHasher();
                 if ($hasher->check($password, (string)$user->password)) {
@@ -125,6 +145,10 @@ class UsersController extends AppController
     public function register()
     {
         $users = $this->getTableLocator()->get('Users');
+        $signupBonusEnabled = (bool)$this->getTableLocator()
+            ->get('PaymentSettings')
+            ->get(1)
+            ->get('signup_bonus_enabled');
         $user = $users->newEmptyEntity();
 
         if ($this->request->is('post')) {
@@ -141,19 +165,22 @@ class UsersController extends AppController
             $user->set('plain_password', (string)($data['password'] ?? ''));
 
             if ($users->save($user)) {
-                $wallet = new WalletService();
-                $wallet->credit(
-                    $user,
-                    1000.00,
-                    'signup_bonus',
-                    'Welcome bonus',
-                    null,
-                    null,
-                    false,
-                );
-                $users->save($user);
-
-                $this->Flash->success(__('Welcome to Chess Arena. Your bonus of ₹1,000 is ready to use.'));
+                if ($signupBonusEnabled) {
+                    $wallet = new WalletService();
+                    $wallet->credit(
+                        $user,
+                        1000.00,
+                        'signup_bonus',
+                        'Welcome bonus',
+                        null,
+                        null,
+                        false,
+                    );
+                    $users->save($user);
+                    $this->Flash->success(__('Welcome to Chess Arena. Your bonus of ₹1,000 is ready to use.'));
+                } else {
+                    $this->Flash->success(__('Your Chess Arena account has been created.'));
+                }
 
                 return $this->redirect(['action' => 'login']);
             }
@@ -161,7 +188,7 @@ class UsersController extends AppController
             $this->Flash->error(__('The account could not be created. Please review the form.'));
         }
 
-        $this->set(compact('user'));
+        $this->set(compact('user', 'signupBonusEnabled'));
     }
 
     /**
@@ -196,12 +223,158 @@ class UsersController extends AppController
             ->all()
             ->toList();
 
+        $depositHistory = $this->getTableLocator()->get('DepositRequests')
+            ->find()
+            ->where(['DepositRequests.user_id' => $this->currentUserId()])
+            ->orderBy(['DepositRequests.id' => 'DESC'])
+            ->limit(50)
+            ->all()
+            ->toList();
+
+        $withdrawalHistory = $this->getTableLocator()->get('WithdrawalRequests')
+            ->find()
+            ->where(['WithdrawalRequests.user_id' => $this->currentUserId()])
+            ->orderBy(['WithdrawalRequests.id' => 'DESC'])
+            ->limit(50)
+            ->all()
+            ->toList();
+
         $this->set([
             'user' => $user,
             'myContests' => $myContests,
             'ledger' => $wallet->ledger((int)$this->currentUserId()),
+            'depositHistory' => $depositHistory,
+            'withdrawalHistory' => $withdrawalHistory,
             'totalBalance' => $user?->getTotalBalance() ?? 0.0,
         ]);
+    }
+
+    /**
+     * Show the withdrawal request form and the player's requests.
+     *
+     * @return void
+     */
+    public function withdraw(): void
+    {
+        $this->set([
+            'user' => $this->currentUser(),
+            'withdrawalRequests' => $this->getTableLocator()->get('WithdrawalRequests')
+                ->find()
+                ->where(['WithdrawalRequests.user_id' => $this->currentUserId()])
+                ->orderBy(['WithdrawalRequests.id' => 'DESC'])
+                ->limit(50)
+                ->all()
+                ->toList(),
+        ]);
+    }
+
+    /**
+     * Reserve wallet funds and create a withdrawal request.
+     *
+     * @return \Cake\Http\Response|null
+     */
+    public function requestWithdrawal()
+    {
+        $this->request->allowMethod(['post']);
+
+        $amount = round((float)$this->request->getData('amount'), 2);
+        if ($amount <= 0) {
+            $this->Flash->error('Enter a withdrawal amount greater than zero.');
+
+            return $this->redirect(['action' => 'withdraw']);
+        }
+
+        $payoutMethod = (string)$this->request->getData('payout_method');
+        $payoutData = [
+            'upi_id' => null,
+            'account_holder' => null,
+            'account_number' => null,
+            'ifsc_code' => null,
+        ];
+        if ($payoutMethod === 'upi') {
+            $upiId = trim((string)$this->request->getData('upi_id'));
+            if ($upiId === '' || mb_strlen($upiId) > 100) {
+                $this->Flash->error('Enter a UPI ID no longer than 100 characters.');
+
+                return $this->redirect(['action' => 'withdraw']);
+            }
+            $payoutData['upi_id'] = $upiId;
+        } elseif ($payoutMethod === 'bank') {
+            $accountHolder = trim((string)$this->request->getData('account_holder'));
+            $accountNumber = preg_replace('/\s+/', '', (string)$this->request->getData('account_number')) ?? '';
+            $ifscCode = strtoupper(trim((string)$this->request->getData('ifsc_code')));
+            if (
+                $accountHolder === ''
+                || mb_strlen($accountHolder) > 100
+                || !preg_match('/^[0-9]{5,34}$/', $accountNumber)
+                || !preg_match('/^[A-Z]{4}0[A-Z0-9]{6}$/', $ifscCode)
+            ) {
+                $this->Flash->error('Enter a valid account holder, bank account number, and 11-character IFSC code.');
+
+                return $this->redirect(['action' => 'withdraw']);
+            }
+            $payoutData['account_holder'] = $accountHolder;
+            $payoutData['account_number'] = $accountNumber;
+            $payoutData['ifsc_code'] = $ifscCode;
+        } else {
+            $this->Flash->error('Choose UPI or bank account as the payout method.');
+
+            return $this->redirect(['action' => 'withdraw']);
+        }
+
+        $users = $this->getTableLocator()->get('Users');
+        $withdrawals = $this->getTableLocator()->get('WithdrawalRequests');
+        $wallet = new WalletService();
+        $connection = $users->getConnection();
+        $withdrawal = $connection->transactional(function () use (
+            $users,
+            $withdrawals,
+            $wallet,
+            $amount,
+            $payoutMethod,
+            $payoutData,
+        ) {
+            $user = $users->find()
+                ->where(['Users.id' => $this->currentUserId()])
+                ->epilog('FOR UPDATE')
+                ->first();
+            if ($user === null || $user->getTotalBalance() < $amount) {
+                return false;
+            }
+
+            $depositAmount = min((float)$user->get('deposit_balance'), $amount);
+            $winningsAmount = round($amount - $depositAmount, 2);
+            $request = $withdrawals->newEntity([
+                'user_id' => $user->get('id'),
+                'amount' => $amount,
+                'deposit_amount' => $depositAmount,
+                'winnings_amount' => $winningsAmount,
+                'payout_method' => $payoutMethod,
+                ...$payoutData,
+                'status' => 'pending',
+                'created_at' => date('Y-m-d H:i:s'),
+            ]);
+            if (!$withdrawals->save($request)) {
+                return false;
+            }
+
+            $reserved = $wallet->reserveWithdrawal($user, $amount, (int)$request->get('id'));
+            if ($reserved === false || !$users->save($user)) {
+                return false;
+            }
+
+            return $request;
+        });
+
+        if ($withdrawal === false) {
+            $this->Flash->error('The withdrawal could not be submitted. Refresh your wallet balance and try again.');
+
+            return $this->redirect(['action' => 'withdraw']);
+        }
+
+        $this->Flash->success('Withdrawal request submitted. The requested funds are reserved for admin review.');
+
+        return $this->redirect(['action' => 'withdraw']);
     }
 
     /**
@@ -212,6 +385,10 @@ class UsersController extends AppController
     public function deposit(): void
     {
         $user = $this->currentUser();
+        $paymentSettings = $this->getTableLocator()->get('PaymentSettings')
+            ->find()
+            ->where(['id' => 1])
+            ->first();
         $pending = $this->getTableLocator()->get('DepositRequests')
             ->find()
             ->where([
@@ -221,7 +398,11 @@ class UsersController extends AppController
             ->order(['DepositRequests.id' => 'DESC'])
             ->first();
 
-        $this->set(compact('user', 'pending'));
+        $this->set([
+            'user' => $user,
+            'pending' => $pending,
+            'paymentQrPath' => $paymentSettings?->get('qr_image_path'),
+        ]);
     }
 
     /**
@@ -233,10 +414,18 @@ class UsersController extends AppController
     {
         $this->request->allowMethod(['post']);
 
-        $user = $this->currentUser();
+        $paymentSettings = $this->getTableLocator()->get('PaymentSettings')
+            ->find()
+            ->where(['id' => 1])
+            ->first();
+        if ($paymentSettings === null || $paymentSettings->get('qr_image_path') === null) {
+            $this->Flash->error('Deposits are unavailable until an administrator configures the payment QR.');
+
+            return $this->redirect(['action' => 'deposit']);
+        }
+
         $data = $this->request->getData();
         $amount = (float)($data['amount'] ?? 0);
-        $upiId = (string)($data['upi_id'] ?? '');
 
         if ($amount <= 0) {
             $this->Flash->error('Enter a valid amount.');
@@ -249,7 +438,7 @@ class UsersController extends AppController
         $request = $this->getTableLocator()->get('DepositRequests')->newEntity([
             'user_id' => (int)$this->currentUserId(),
             'amount' => $amount,
-            'upi_id' => $upiId !== '' ? $upiId : null,
+            'upi_id' => null,
             'reference' => $reference,
             'status' => 'pending',
             'created_at' => date('Y-m-d H:i:s'),
@@ -261,7 +450,7 @@ class UsersController extends AppController
             return $this->redirect(['action' => 'deposit']);
         }
 
-        $this->Flash->success('Deposit request created. Pay using the QR code below and wait for admin approval.');
+        $this->Flash->success('Deposit request created. Scan the payment QR, then submit your UTR or payment reference.');
 
         return $this->redirect(['action' => 'depositQr', $request->get('id')]);
     }
@@ -288,52 +477,77 @@ class UsersController extends AppController
             return $this->redirect(['action' => 'deposit']);
         }
 
-        $this->set(compact('request'));
+        $paymentSettings = $this->getTableLocator()->get('PaymentSettings')
+            ->find()
+            ->where(['id' => 1])
+            ->first();
+
+        $this->set([
+            'request' => $request,
+            'paymentQrPath' => $paymentSettings?->get('qr_image_path'),
+        ]);
     }
 
     /**
-     * Serve the QR code image for a deposit request.
+     * Save the UTR or payment reference supplied by the player.
      *
      * @param string|null $id The deposit request id.
      * @return \Cake\Http\Response|null
      */
-    public function depositQrImage(?string $id = null)
+    public function submitDepositUtr(?string $id = null)
     {
+        $this->request->allowMethod(['post']);
+
         $request = $this->getTableLocator()->get('DepositRequests')
             ->find()
             ->where([
                 'DepositRequests.id' => $id,
                 'DepositRequests.user_id' => $this->currentUserId(),
+                'DepositRequests.status' => 'pending',
             ])
             ->first();
 
         if ($request === null) {
-            throw new \Cake\Network\Exception\NotFoundException(__('Deposit request not found.'));
+            $this->Flash->error('Pending deposit request not found.');
+
+            return $this->redirect(['action' => 'deposit']);
         }
 
-        $upiId = (string)($request->get('upi_id') ?? 'arena@upi');
-        $amount = (float)$request->get('amount');
-        $reference = (string)$request->get('reference');
+        if (trim((string)$request->get('utr_number')) !== '') {
+            $this->Flash->error('A payment reference has already been submitted for this request.');
 
-        $upiUrl = sprintf(
-            'upi://pay?pa=%s&pn=Chess%20Arena&am=%.2f&cu=INR&tn=%s',
-            urlencode($upiId),
-            $amount,
-            urlencode($reference)
-        );
-
-        $qrUrl = sprintf(
-            'https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=%s',
-            urlencode($upiUrl)
-        );
-
-        $response = $this->response->withType('png');
-        $fileContents = file_get_contents($qrUrl);
-
-        if ($fileContents === false) {
-            throw new \Cake\Network\Exception\NotFoundException(__('Could not generate QR code.'));
+            return $this->redirect(['action' => 'deposit']);
         }
 
-        return $response->withStringBody($fileContents);
+        $utrNumber = trim((string)$this->request->getData('utr_number'));
+        if ($utrNumber === '' || mb_strlen($utrNumber) > 100) {
+            $this->Flash->error('Enter a payment reference no longer than 100 characters.');
+
+            return $this->redirect(['action' => 'depositQr', $id]);
+        }
+
+        $requests = $this->getTableLocator()->get('DepositRequests');
+        $duplicate = $requests->find()
+            ->where([
+                'DepositRequests.utr_number' => $utrNumber,
+                'DepositRequests.id !=' => $request->get('id'),
+            ])
+            ->first();
+        if ($duplicate !== null) {
+            $this->Flash->error('That payment reference has already been submitted.');
+
+            return $this->redirect(['action' => 'depositQr', $id]);
+        }
+
+        $request->set('utr_number', $utrNumber);
+        if (!$requests->save($request)) {
+            $this->Flash->error('The payment reference could not be saved. Please try again.');
+
+            return $this->redirect(['action' => 'depositQr', $id]);
+        }
+
+        $this->Flash->success('Payment reference submitted. Your deposit will be credited after admin verification.');
+
+        return $this->redirect(['action' => 'deposit']);
     }
 }

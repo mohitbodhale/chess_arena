@@ -83,6 +83,11 @@ class DepositRequestsTable extends Table
             ->notEmptyString('reference');
 
         $validator
+            ->scalar('utr_number')
+            ->maxLength('utr_number', 100)
+            ->allowEmptyString('utr_number');
+
+        $validator
             ->scalar('status')
             ->inList('status', ['pending', 'approved', 'rejected'])
             ->notEmptyString('status');

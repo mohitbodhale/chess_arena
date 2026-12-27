@@ -83,6 +83,25 @@ if ($startValue instanceof \Cake\I18n\DateTime) {
             </div>
         </div>
 
+        <div class="field">
+            <?= $this->Form->label('tournament_format', 'Tournament structure') ?>
+            <?= $this->Form->select('tournament_format', [
+                'league_playoffs' => 'Round-robin league + playoffs',
+                'swiss' => 'Swiss rounds',
+                'elimination' => 'Single elimination',
+            ], [
+                'class' => 'form-control',
+                'value' => $tournament->get('tournament_format') ?? 'league_playoffs',
+            ]) ?>
+            <div class="help">
+                The league plays every opponent once, awards standard chess points, and ranks tied
+                players by Sonneborn–Berger then Buchholz. With four or more players, the top four
+                advance to seeded semifinals; finalists play for first and second, and semifinal
+                losers play for third. Swiss and single-elimination formats are also available.
+                The top three places receive prizes when at least three players enter.
+            </div>
+        </div>
+
         <div class="row">
             <div class="col-md-3 col-6">
                 <div class="field">
@@ -157,17 +176,11 @@ if ($startValue instanceof \Cake\I18n\DateTime) {
             </div>
             <div class="col-md-4">
                 <div class="field">
-                    <?= $this->Form->label('prize_winners_count', 'Prize winners (number of players)') ?>
-                    <?= $this->Form->text('prize_winners_count', [
-                        'class' => 'form-control',
-                        'value' => $tournament->get('prize_winners_count') ?? '',
-                        'placeholder' => 'Leave empty to use the payout ladder above',
-                    ]) ?>
+                    <label>Prize places</label>
+                    <div class="form-control" aria-readonly="true">Top 3 players</div>
                     <div class="help">
-                        Number of players that receive a prize (for example 6 pays the
-                        top 6 players). The winner always gets 50% of the pool and the
-                        rest share it in decreasing order. The arena keeps its platform
-                        fee no matter how many winners there are.
+                        The top three finishers receive prizes. League playoffs and
+                        elimination tournaments use a third-place playoff.
                     </div>
                 </div>
             </div>
@@ -187,7 +200,7 @@ if ($startValue instanceof \Cake\I18n\DateTime) {
             <?= $this->Form->textarea('rules', [
                 'class' => 'form-control',
                 'rows' => 4,
-                'placeholder' => "Win = 3 points, draw = 1 point, loss = 0 points.\nUp to 2 time bonus points per game.\nA player may enter a contest only once.",
+                'placeholder' => "League: every player meets every other player once. Win = 1 point, draw = 0.5 points, loss = 0 points; an odd-field bye is 0.5 points. Top four play semifinals, then a championship final and third-place playoff.\nSwiss: win = 1 point, draw = 0.5 points, loss = 0 points. Pairings use scores and odd fields receive a 1-point bye.\nSingle elimination: winners advance in a seeded bracket. Highest seeds receive byes if needed; drawn games require a decisive tiebreak.\nA player may enter a contest only once.",
             ]) ?>
         </div>
         <?= $this->Form->end() ?>

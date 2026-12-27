@@ -6,6 +6,8 @@
  * @var \App\Model\Entity\User $user
  * @var array<\App\Model\Entity\TournamentRegistration> $myContests
  * @var array<\App\Model\Entity\WalletTransaction> $ledger
+ * @var array<\App\Model\Entity\DepositRequest> $depositHistory
+ * @var array<\App\Model\Entity\WithdrawalRequest> $withdrawalHistory
  * @var float $totalBalance
  */
 
@@ -26,6 +28,9 @@ $this->assign('title', 'My wallet');
         </a>
         <a class="btn-arena is-ghost" href="<?= $this->Url->build(['controller' => 'Users', 'action' => 'deposit']) ?>">
             <i class="fa fa-wallet"></i> Add money
+        </a>
+        <a class="btn-arena is-ghost" href="<?= $this->Url->build(['controller' => 'Users', 'action' => 'withdraw']) ?>">
+            <i class="fa fa-money-bill-transfer"></i> Withdraw money
         </a>
     </div>
 
@@ -125,7 +130,7 @@ $this->assign('title', 'My wallet');
         <div class="col-lg-5">
             <div class="card">
                 <div class="card-header">
-                    <h3 class="card-title">Wallet ledger</h3>
+                    <h3 class="card-title">Wallet activity</h3>
                 </div>
                 <div class="card-body p-0">
                     <?php if ($ledger === []) : ?>
@@ -138,7 +143,11 @@ $this->assign('title', 'My wallet');
                                     <tr>
                                         <td>
                                             <div style="font-size:.88rem;"><?= h((string)$entry->get('description')) ?></div>
-                                            <div class="tiny muted mono"><?= h((string)$entry->get('type')) ?></div>
+                                            <div class="tiny muted">
+                                                <?= h(ucwords(str_replace('_', ' ', (string)$entry->get('type')))) ?>
+                                                · <?= h(ucfirst((string)$entry->get('direction'))) ?>
+                                                · <?= h((string)($entry->get('created_at')?->format('d M, Y H:i') ?? '')) ?>
+                                            </div>
                                         </td>
                                         <td class="text-right mono" style="white-space:nowrap;">
                                             <span style="color:<?= $entry->get('direction') === 'credit' ? 'var(--accent)' : 'var(--danger)' ?>;">
@@ -155,4 +164,110 @@ $this->assign('title', 'My wallet');
             </div>
         </div>
     </div>
+
+    <div class="row mt-2" id="deposit-history">
+        <div class="col-12">
+            <div class="card">
+                <div class="card-header">
+                    <h3 class="card-title">Deposit history</h3>
+                </div>
+                <div class="card-body p-0">
+                    <?php if ($depositHistory === []) : ?>
+                        <p class="muted" style="padding:1.2rem 1.3rem;">No deposit requests yet.</p>
+                    <?php else : ?>
+                        <div class="table-responsive">
+                            <table class="table mb-0">
+                                <thead>
+                                <tr>
+                                    <th>Date</th>
+                                    <th>Amount</th>
+                                    <th>Request reference</th>
+                                    <th>Payment reference</th>
+                                    <th>Status</th>
+                                </tr>
+                                </thead>
+                                <tbody>
+                                <?php foreach ($depositHistory as $deposit) : ?>
+                                    <?php
+                                    $depositStatus = (string)$deposit->get('status');
+                                    $statusClass = match ($depositStatus) {
+                                        'approved' => 'is-live',
+                                        'rejected' => 'is-done',
+                                        default => 'is-open',
+                                    };
+                                    ?>
+                                    <tr>
+                                        <td class="tiny muted">
+                                            <?= h((string)($deposit->get('created_at')?->format('d M, Y H:i') ?? '')) ?>
+                                        </td>
+                                        <td class="mono">₹<?= number_format((float)$deposit->get('amount'), 2) ?></td>
+                                        <td class="mono tiny"><?= h((string)$deposit->get('reference')) ?></td>
+                                        <td class="mono tiny"><?= h((string)($deposit->get('utr_number') ?: '—')) ?></td>
+                                        <td>
+                                            <span class="pill <?= $statusClass ?>">
+                                                <?= h(ucfirst($depositStatus)) ?>
+                                            </span>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    <?php endif; ?>
+                    </div>
+                </div>
+
+                <div class="row mt-2" id="withdrawal-history">
+                    <div class="col-12">
+                        <div class="card">
+                            <div class="card-header">
+                                <h3 class="card-title">Withdrawal history</h3>
+                            </div>
+                            <div class="card-body p-0">
+                                <?php if ($withdrawalHistory === []) : ?>
+                                    <p class="muted" style="padding:1.2rem 1.3rem;">No withdrawal requests yet.</p>
+                                <?php else : ?>
+                                    <div class="table-responsive">
+                                        <table class="table mb-0">
+                                            <thead>
+                                            <tr>
+                                                <th>Date</th>
+                                                <th>Amount</th>
+                                                <th>Payout method</th>
+                                                <th>Payout reference</th>
+                                                <th>Status</th>
+                                            </tr>
+                                            </thead>
+                                            <tbody>
+                                            <?php foreach ($withdrawalHistory as $withdrawal) : ?>
+                                                <?php
+                                                $withdrawalStatus = (string)$withdrawal->get('status');
+                                                $statusClass = match ($withdrawalStatus) {
+                                                    'paid' => 'is-live',
+                                                    'rejected' => 'is-done',
+                                                    default => 'is-open',
+                                                };
+                                                ?>
+                                                <tr>
+                                                    <td class="tiny muted">
+                                                        <?= h((string)($withdrawal->get('created_at')?->format('d M, Y H:i') ?? '')) ?>
+                                                    </td>
+                                                    <td class="mono">₹<?= number_format((float)$withdrawal->get('amount'), 2) ?></td>
+                                                    <td><?= h(ucfirst((string)$withdrawal->get('payout_method'))) ?></td>
+                                                    <td class="mono tiny"><?= h((string)($withdrawal->get('payout_reference') ?: '—')) ?></td>
+                                                    <td>
+                                                        <span class="pill <?= $statusClass ?>"><?= h(ucfirst($withdrawalStatus)) ?></span>
+                                                    </td>
+                                                </tr>
+                                            <?php endforeach; ?>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                <?php endif; ?>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
 </div>

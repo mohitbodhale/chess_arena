@@ -109,6 +109,21 @@ class PayoutService
     }
 
     /**
+     * The fixed podium prize ladder for new and edited tournaments.
+     *
+     * @param int $maxSlots Number of seats.
+     * @return array<int, array{rank: int, label: string, percent: float}>
+     */
+    public function podiumBreakdown(int $maxSlots): array
+    {
+        if ($maxSlots >= 3) {
+            return $this->templateRows('top3');
+        }
+
+        return $this->breakdownByWinnerCount($maxSlots, max(1, $maxSlots));
+    }
+
+    /**
      * Resolve the payout rows of a contest into rupee amounts.
      *
      * @param \App\Model\Entity\Tournament $tournament The contest.

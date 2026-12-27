@@ -3,11 +3,12 @@
  * Deposit requests awaiting admin approval.
  *
  * @var \App\View\AppView $this
- * @var array<\App\Model\Entity\DepositRequest> $requests
+ * @var \Cake\Datasource\Paging\PaginatedResultSet<\App\Model\Entity\DepositRequest> $requests
  * @var string $status
  */
 
 $this->assign('title', 'Deposit requests');
+$csrfToken = (string)$this->getRequest()->getAttribute('csrfToken');
 ?>
 <div class="content-header">
     <div class="container-fluid">
@@ -33,7 +34,7 @@ $this->assign('title', 'Deposit requests');
                     </h3>
                 </div>
                 <div class="card-body p-0">
-                    <?php if ($requests === []) : ?>
+                    <?php if ($requests->count() === 0) : ?>
                         <div class="table-responsive">
                             <table class="table mb-0">
                                 <tbody>
@@ -53,8 +54,8 @@ $this->assign('title', 'Deposit requests');
                                     <th style="width:60px;">#</th>
                                     <th>Player</th>
                                     <th style="width:110px;">Amount</th>
-                                    <th style="width:150px;">UPI id</th>
-                                    <th style="width:150px;">Reference</th>
+                                    <th style="width:150px;">Request ref</th>
+                                    <th style="width:180px;">UTR / payment reference</th>
                                     <th style="width:130px;">Requested</th>
                                     <th style="width:140px;">Action</th>
                                 </tr>
@@ -65,21 +66,27 @@ $this->assign('title', 'Deposit requests');
                                         <td class="mono tiny"><?= (int)$request->get('id') ?></td>
                                         <td><?= h((string)($request->get('user')['username'] ?? 'Player')) ?></td>
                                         <td class="mono tiny">₹<?= number_format((float)$request->get('amount'), 2) ?></td>
-                                        <td class="mono tiny"><?= h((string)($request->get('upi_id') ?? '—')) ?></td>
                                         <td class="mono tiny"><?= h((string)$request->get('reference')) ?></td>
+                                        <td class="mono tiny"><?= h((string)($request->get('utr_number') ?? 'Not submitted')) ?></td>
                                         <td class="mono tiny"><?= $request->get('created_at') ? $request->get('created_at')->format('Y-m-d H:i') : '—' ?></td>
                                         <td class="text-right">
                                             <?php if ($request->isPending()) : ?>
-                                                <form action="<?= $this->Url->build(['controller' => 'Admin', 'action' => 'approveDeposit']) ?>" method="post" style="display:inline;">
-                                                    <input type="hidden" name="request_id" value="<?= (int)$request->get('id') ?>">
-                                                    <input type="hidden" name="action" value="approve">
-                                                    <button type="submit" class="btn-arena is-ghost" style="padding:.25rem .6rem;font-size:.75rem;" onclick="return confirm('Approve this deposit?')">
-                                                        Approve
-                                                    </button>
-                                                </form>
+                                                <?php if ($request->get('utr_number')) : ?>
+                                                    <form action="<?= $this->Url->build(['controller' => 'Admin', 'action' => 'approveDeposit']) ?>" method="post" style="display:inline;">
+                                                        <input type="hidden" name="request_id" value="<?= (int)$request->get('id') ?>">
+                                                        <input type="hidden" name="action" value="approve">
+                                                        <input type="hidden" name="_csrfToken" value="<?= h($csrfToken) ?>">
+                                                        <button type="submit" class="btn-arena is-ghost" style="padding:.25rem .6rem;font-size:.75rem;" onclick="return confirm('Verify the payment reference and approve this deposit?')">
+                                                            Approve
+                                                        </button>
+                                                    </form>
+                                                <?php else : ?>
+                                                    <span class="pill is-done">Awaiting UTR</span>
+                                                <?php endif; ?>
                                                 <form action="<?= $this->Url->build(['controller' => 'Admin', 'action' => 'approveDeposit']) ?>" method="post" style="display:inline;margin-left:.3rem;">
                                                     <input type="hidden" name="request_id" value="<?= (int)$request->get('id') ?>">
                                                     <input type="hidden" name="action" value="reject">
+                                                    <input type="hidden" name="_csrfToken" value="<?= h($csrfToken) ?>">
                                                     <button type="submit" class="btn-arena is-ghost" style="padding:.25rem .6rem;font-size:.75rem;" onclick="return confirm('Reject this deposit?')">
                                                         Reject
                                                     </button>

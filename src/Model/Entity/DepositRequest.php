@@ -13,6 +13,7 @@ use Cake\ORM\Entity;
  * @property float $amount
  * @property string|null $upi_id
  * @property string $reference
+ * @property string|null $utr_number
  * @property string $status
  * @property int|null $approved_by
  * @property \Cake\I18n\DateTime|null $approved_at
@@ -33,6 +34,7 @@ class DepositRequest extends Entity
         'amount' => true,
         'upi_id' => true,
         'reference' => true,
+        'utr_number' => true,
         'status' => true,
         'approved_by' => true,
         'approved_at' => true,

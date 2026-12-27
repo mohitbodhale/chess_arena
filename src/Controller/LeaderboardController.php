@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
-use App\Service\Tournament\RankingService;
 use App\Service\Tournament\TournamentService;
 
 /**
@@ -50,7 +49,6 @@ class LeaderboardController extends AppController
         $this->Authorization->authorize($tournament, 'view');
 
         $service = new TournamentService();
-        $ranking = new RankingService();
 
         $standings = $service->standings((int)$tournament->get('id'));
         $ordered = array_values($standings);
@@ -93,7 +91,11 @@ class LeaderboardController extends AppController
         $previous = null;
         foreach ($ordered as $rank => $registration) {
             if ($previous !== null) {
-                $tieBreakBasis[$rank] = $ranking->tieBreakBasis($previous, $registration, $durations);
+                $tieBreakBasis[$rank] = $service->rankingTieBreakBasis(
+                    $previous,
+                    $registration,
+                    (int)$tournament->get('id'),
+                );
             }
             $previous = $registration;
         }
@@ -104,7 +106,6 @@ class LeaderboardController extends AppController
             'tieBreakBasis' => $tieBreakBasis,
             'matchDurations' => $matchDurations,
             'opponents' => $opponents,
-            'ranking' => $ranking,
             'currentUser' => $this->currentUser(),
             'currentRole' => $this->currentUser()?->getRoleName(),
         ]);

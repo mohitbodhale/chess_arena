@@ -118,22 +118,32 @@ class ArenaSchema extends BaseMigration
             return;
         }
 
-        $this->execute(
-            'CREATE TABLE `wallet_transactions` ('
-            . '`id` INT AUTO_INCREMENT PRIMARY KEY,'
-            . '`user_id` INT NOT NULL,'
-            . '`tournament_id` INT NULL,'
-            . '`type` VARCHAR(30) NOT NULL,'
-            . '`direction` VARCHAR(10) NOT NULL,'
-            . '`amount` DECIMAL(10,2) NOT NULL DEFAULT 0.00,'
-            . '`balance_after` DECIMAL(10,2) NOT NULL DEFAULT 0.00,'
-            . '`description` VARCHAR(255) NULL,'
-            . '`created_by` INT NULL,'
-            . '`created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,'
-            . 'INDEX `wallet_user_idx` (`user_id`),'
-            . 'INDEX `wallet_tournament_idx` (`tournament_id`)'
-            . ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
-        );
+        $this->table('wallet_transactions')
+            ->addColumn('user_id', 'integer', ['null' => false])
+            ->addColumn('tournament_id', 'integer', ['null' => true])
+            ->addColumn('type', 'string', ['limit' => 30, 'null' => false])
+            ->addColumn('direction', 'string', ['limit' => 10, 'null' => false])
+            ->addColumn('amount', 'decimal', [
+                'precision' => 10,
+                'scale' => 2,
+                'default' => 0.00,
+                'null' => false,
+            ])
+            ->addColumn('balance_after', 'decimal', [
+                'precision' => 10,
+                'scale' => 2,
+                'default' => 0.00,
+                'null' => false,
+            ])
+            ->addColumn('description', 'string', ['limit' => 255, 'null' => true])
+            ->addColumn('created_by', 'integer', ['null' => true])
+            ->addColumn('created_at', 'timestamp', [
+                'default' => 'CURRENT_TIMESTAMP',
+                'null' => false,
+            ])
+            ->addIndex(['user_id'], ['name' => 'wallet_user_idx'])
+            ->addIndex(['tournament_id'], ['name' => 'wallet_tournament_idx'])
+            ->create();
     }
 
     /**

@@ -7,6 +7,11 @@
  * @var array<\App\Model\Entity\TournamentRegistration> $registrations
  * @var array<int, \App\Model\Entity\TournamentRegistration> $standings
  * @var array<int, array<string, mixed>> $prizeRows
+ * @var array<string, mixed> $roundProgress
+ * @var array<string, mixed> $roundTree
+ * @var array<\App\Model\Entity\TournamentBye> $roundByes
+ * @var array<\App\Model\Entity\ArenaMatch> $matches
+ * @var array<int, bool> $matchViewIds
  * @var bool $isRegistered
  * @var bool $canJoin
  * @var bool $canManage
@@ -15,7 +20,34 @@
 $this->assign('title', (string)$tournament->get('title'));
 $status = (string)$tournament->get('status');
 $percent = (int)$tournament->get('slots_filled_percent');
+$isSwiss = $tournament->get('tournament_format') === 'swiss';
+$isElimination = $tournament->get('tournament_format') === 'elimination';
+$isLeaguePlayoffs = $tournament->get('tournament_format') === 'league_playoffs';
+$hasPlayoffs = $isElimination || $isLeaguePlayoffs;
+$leagueRounds = (int)$roundProgress['total_rounds'] - ((int)$tournament->get('filled_slots') >= 4 ? 2 : 0);
+$defaultRules = match ((string)$tournament->get('tournament_format')) {
+    'swiss' => 'Swiss format. Win = 1 point, draw = 0.5 points, loss = 0 points. Rounds are paired by score; players avoid repeat opponents where possible, and an odd field receives a 1-point bye.',
+    'elimination' => 'Single-elimination format. Win the match to advance. Higher-rated seeds receive first-round byes when the bracket is not full. A drawn game is followed by decisive tiebreak games. The semifinal losers play a third-place playoff alongside the championship final.',
+    'league_playoffs' => 'Round-robin league. Every player meets every other player once; a player receives 0.5 points for an odd-field bye. A win is 1 point and a draw is 0.5. Tied scores use Sonneborn–Berger then Buchholz. With four or more players, the top four advance to semifinals; semifinal losers play for third place alongside the championship final.',
+    default => 'Single-round format. Win = 3 points, draw = 1 point, loss = 0 points, plus up to 2 time bonus points for every game.',
+};
 ?>
+<style>
+    .round-tree-columns::before {
+        content: "";
+        display: block;
+        height: 0;
+    }
+    .round-tree-column > .pill {
+        margin-bottom: .25rem;
+    }
+    .round-tree-column > .surface + .surface {
+        border-left: 2px dashed var(--line);
+    }
+    .round-tree .surface {
+        transition: border-color .15s ease, opacity .15s ease;
+    }
+</style>
 <div class="lobby-hero">
     <div class="shell">
         <div class="d-flex flex-wrap justify-content-between align-items-start">
@@ -26,6 +58,82 @@ $percent = (int)$tournament->get('slots_filled_percent');
                     Hosted by <strong><?= h((string)($tournament->get('organizer')['username'] ?? 'Chess Arena')) ?></strong>
                     · starts <span data-countdown="<?= h((string)$tournament->get('start_time')) ?>">—</span>
                 </p>
+                <?php if ($isSwiss) : ?>
+                    <p class="tiny muted">
+                        Swiss tournament · <?= $status === 'Upcoming'
+                            ? 'round count is set from the registered field when it starts'
+                            : (int)$roundProgress['total_rounds'] . ' rounds' ?>
+                        <?php if ($status === 'Live' && $roundProgress['current_round'] > 0) : ?>
+                            · Round <?= (int)$roundProgress['current_round'] ?> of <?= (int)$roundProgress['total_rounds'] ?>
+                        <?php endif; ?>
+                    </p>
+                <?php elseif ($isElimination) : ?>
+                    <p class="tiny muted">
+                        Single elimination · <?= $status === 'Upcoming'
+                            ? 'bracket rounds and byes are set from the registered field when it starts'
+                            : (int)$roundProgress['total_rounds'] . ' rounds' ?>
+                        <?php if ($status === 'Live' && $roundProgress['current_round'] > 0) : ?>
+                            · Round <?= (int)$roundProgress['current_round'] ?> of <?= (int)$roundProgress['total_rounds'] ?>
+                        <?php endif; ?>
+                    </p>
+                <?php elseif ($isLeaguePlayoffs) : ?>
+                    <p class="tiny muted">
+                        Round-robin league + playoffs · <?= $status === 'Upcoming'
+                            ? 'every player meets every other player once'
+                            : (int)$roundProgress['total_rounds'] . ' total rounds' ?>
+                        <?php if ($status === 'Live' && $roundProgress['current_round'] > 0) : ?>
+                            · Round <?= (int)$roundProgress['current_round'] ?> of <?= (int)$roundProgress['total_rounds'] ?>
+                        <?php endif; ?>
+                    </p>
+                <?php elseif ($status === 'Live') : ?>
+                    <p class="tiny muted">
+                        Single-round format · Round <?= max(1, (int)$roundProgress['current_round']) ?>
+                    </p>
+                <?php endif; ?>
+                <?php if ($roundByes !== []) : ?>
+                    <p class="tiny muted">
+                        <?= $isElimination ? 'Bracket byes:' : 'Byes:' ?>
+                        <?php foreach ($roundByes as $index => $bye) : ?>
+                            <?= $index > 0 ? ' · ' : '' ?>
+                            Round <?= (int)$bye->get('round_number') ?> —
+                            <?= h((string)($bye->get('user')['username'] ?? 'Player')) ?>
+                            <?= $isElimination ? 'advanced with a bye' : '(+' . number_format((float)$bye->get('points_awarded'), 1) . ')' ?>
+                        <?php endforeach; ?>
+                    </p>
+                <?php endif; ?>
+                <?php if ($hasPlayoffs && $status !== 'Upcoming') : ?>
+                    <div class="surface surface-pad mt-3">
+                        <h3 style="margin:0 0 .75rem;font-size:1.05rem;">
+                            <?= $isLeaguePlayoffs ? 'League and playoff progress' : 'Knockout bracket progress' ?>
+                        </h3>
+                        <div class="d-flex flex-wrap" style="gap:.5rem;">
+                            <?php foreach ($roundProgress['rounds'] as $roundNumber => $round) : ?>
+                                <?php
+                                $roundLabel = $isLeaguePlayoffs
+                                    ? match (true) {
+                                        (int)$roundNumber <= $leagueRounds => 'League round ' . (int)$roundNumber,
+                                        (int)$roundNumber === $leagueRounds + 1 => 'Semifinals',
+                                        default => 'Final + 3rd place',
+                                    }
+                                    : match (true) {
+                                        (int)$roundNumber === (int)$roundProgress['total_rounds']
+                                            && (int)$tournament->get('filled_slots') >= 4 => 'Final + 3rd place',
+                                        (int)$roundNumber === (int)$roundProgress['total_rounds'] => 'Championship final',
+                                        (int)$tournament->get('filled_slots') >= 4
+                                            && (int)$roundNumber === (int)$roundProgress['total_rounds'] - 1 => 'Semifinals',
+                                        default => 'Round ' . (int)$roundNumber,
+                                    };
+                                ?>
+                                <span class="pill <?= $round['complete'] ? 'is-done' : 'is-open' ?>">
+                                    <?= h($roundLabel) ?> · <?= (int)$round['completed'] ?>/<?= (int)$round['matches'] ?> games
+                                    <?php if ((int)$round['byes'] > 0) : ?>
+                                        · <?= (int)$round['byes'] ?> <?= (int)$round['byes'] === 1 ? 'bye' : 'byes' ?>
+                                    <?php endif; ?>
+                                </span>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+                <?php endif; ?>
             </div>
             <div class="d-flex align-items-center mt-3 mt-md-0">
                 <span class="pill <?= $status === 'Live' ? 'is-live' : ($status === 'Completed' ? 'is-done' : 'is-open') ?> mr-2">
@@ -45,7 +153,7 @@ $percent = (int)$tournament->get('slots_filled_percent');
 
 <div class="shell">
     <div class="section" style="padding-top:1.8rem;">
-        <div style="display:grid;grid-template-columns:1.4fr .9fr;gap:1.5rem;align-items:start;">
+        <div class="tournament-detail-layout" style="display:grid;grid-template-columns:1.4fr .9fr;gap:1.5rem;align-items:start;">
 
             <div>
                 <div class="surface surface-pad">
@@ -114,6 +222,150 @@ $percent = (int)$tournament->get('slots_filled_percent');
                 </div>
 
                 <div class="surface surface-pad mt-3">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3">
+                        <div>
+                            <h3 style="margin:0;font-size:1.15rem;">Matches &amp; pairings</h3>
+                            <p class="tiny muted mb-0">
+                                <?= $isElimination
+                                    ? 'Rounds advance automatically when every game is decided. The semifinals lead to a championship final and a third-place playoff.'
+                                    : 'Open a board to follow or play your match.' ?>
+                            </p>
+                        </div>
+                    </div>
+                    <?php if ($matches === []) : ?>
+                        <p class="muted">
+                            <?= $status === 'Upcoming'
+                                ? 'Pairings will appear here after the contest starts.'
+                                : 'No matches have been generated yet.' ?>
+                        </p>
+                    <?php else : ?>
+                        <div style="overflow-x:auto;">
+                            <table class="table" style="margin:0;color:var(--text);">
+                                <thead>
+                                <tr>
+                                    <th style="width:100px;">Round</th>
+                                    <th>White</th>
+                                    <th>Black</th>
+                                    <th style="width:110px;">Status</th>
+                                    <th style="width:110px;">Result</th>
+                                    <th style="width:140px;"></th>
+                                </tr>
+                                </thead>
+                                <tbody>
+                                <?php foreach ($matches as $match) : ?>
+                                    <tr>
+                                        <td class="mono tiny">
+                                            <?php if ($hasPlayoffs && (bool)$match->get('is_third_place')) : ?>
+                                                Third-place playoff
+                                            <?php elseif ($isLeaguePlayoffs && (int)$match->get('round_number') <= $leagueRounds) : ?>
+                                                League · Round <?= (int)$match->get('round_number') ?>
+                                            <?php elseif ($isLeaguePlayoffs && (int)$match->get('round_number') === $leagueRounds + 1) : ?>
+                                                Semifinal
+                                            <?php elseif ($hasPlayoffs && (int)$match->get('round_number') === (int)$roundProgress['total_rounds']) : ?>
+                                                Championship final
+                                            <?php elseif ($isElimination && (int)$tournament->get('filled_slots') >= 4 && (int)$match->get('round_number') === (int)$roundProgress['total_rounds'] - 1) : ?>
+                                                Semifinal
+                                            <?php else : ?>
+                                                Round <?= (int)$match->get('round_number') ?>
+                                            <?php endif; ?>
+                                            <?= (bool)$match->get('is_tiebreak') ? ' · Tiebreak' : '' ?>
+                                        </td>
+                                        <td><?= h((string)($match->get('white_player')['username'] ?? '—')) ?></td>
+                                        <td><?= h((string)($match->get('black_player')['username'] ?? '—')) ?></td>
+                                        <td>
+                                            <span class="pill <?= $match->get('status') === 'Live'
+                                                ? 'is-live'
+                                                : ($match->get('status') === 'Completed' ? 'is-done' : 'is-open') ?>">
+                                                <?= h((string)$match->get('status')) ?>
+                                            </span>
+                                        </td>
+                                        <td class="mono tiny"><?= h((string)($match->get('result') ?? '—')) ?></td>
+                                        <td class="text-right">
+                                            <?php if (isset($matchViewIds[(int)$match->get('id')])) : ?>
+                                                <a class="btn-arena is-ghost"
+                                                   href="<?= $this->Url->build(['controller' => 'Matches', 'action' => 'play', $match->get('id')]) ?>">
+                                                    Open board
+                                                </a>
+                                            <?php endif; ?>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    <?php endif; ?>
+                </div>
+
+                <?php if ($roundTree !== []) : ?>
+                    <div class="surface surface-pad mt-3">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center mb-2">
+                            <div>
+                                <h3 style="margin:0;font-size:1.15rem;">
+                                    <?= $roundTree['is_elimination'] ? 'Bracket tree' : 'League & playoff tree' ?>
+                                </h3>
+                                <p class="tiny muted mb-0">
+                                    <?= $roundTree['is_elimination']
+                                        ? 'Each round feeds the next: a match is marked with the two earlier matches whose winners advance into it.'
+                                        : 'League games are grouped by round; the top four advance to the semifinals, then the final and third-place playoff.' ?>
+                                </p>
+                            </div>
+                            <span class="pill is-open">
+                                <?= (int)$roundTree['total_rounds'] ?> rounds
+                                <?= $roundTree['is_league'] ? '· ' . (int)$roundTree['league_rounds'] . ' league' : '' ?>
+                            </span>
+                        </div>
+
+                        <div class="round-tree" style="overflow-x:auto;padding-top:.75rem;">
+                            <div class="round-tree-columns" style="display:flex;gap:1.25rem;min-width:max-content;align-items:flex-start;">
+                                <?php foreach ($roundTree['rounds'] as $roundNumber => $roundData) :
+                                    $label = $roundTree['round_labels'][$roundNumber] ?? ('Round ' . $roundNumber);
+                                    $isFinalRound = $roundNumber === (int)$roundTree['total_rounds'];
+                                ?>
+                                    <div class="round-tree-column" style="display:flex;flex-direction:column;gap:.75rem;min-width:230px;flex:0 0 auto;">
+                                        <div class="pill <?= $isFinalRound ? 'is-done' : 'is-open' ?>" style="align-self:flex-start;">
+                                            <?= h($label) ?>
+                                        </div>
+                                        <?php foreach ($roundData['matches'] as $match) :
+                                            $winnerId = null;
+                                            if ($match['result'] === 'White_Win') {
+                                                $winnerId = $match['white']['id'];
+                                            } elseif ($match['result'] === 'Black_Win') {
+                                                $winnerId = $match['black']['id'];
+                                            }
+                                            $label = $match['is_third_place'] ? '3rd place' : ($match['is_tiebreak'] ? 'Tiebreak' : null);
+                                        ?>
+                                            <div class="surface surface-pad"
+                                                 style="flex:0 0 auto;border-radius:10px;border:1px solid var(--line);background:var(--bg-elev-2);min-width:210px;">
+                                                <div class="tiny muted mb-1" style="display:flex;justify-content:space-between;">
+                                                    <span>#<?= (int)$match['id'] ?></span>
+                                                    <span>
+                                                        <?php if ($match['status'] === 'Completed') : ?>
+                                                            <span class="pill is-done"><?= h($label ?? $match['result']) ?></span>
+                                                        <?php else : ?>
+                                                            <span class="pill is-open">Live</span>
+                                                        <?php endif; ?>
+                                                    </span>
+                                                </div>
+                                                <div style="font-size:.9rem;line-height:1.5;">
+                                                    <div style="<?= $match['white']['id'] === $winnerId ? 'font-weight:700;' : '' ?>opacity:<?= $winnerId !== null && $match['white']['id'] !== $winnerId ? '.55' : '1' ?>;">
+                                                        <?= $match['white']['id'] === $winnerId ? '<i class="fa fa-trophy" style="font-size:.7rem;"></i> ' : '' ?>
+                                                        <?= h($match['white']['username']) ?>
+                                                    </div>
+                                                    <div style="<?= $match['black']['id'] === $winnerId ? 'font-weight:700;' : '' ?>opacity:<?= $winnerId !== null && $match['black']['id'] !== $winnerId ? '.55' : '1' ?>;">
+                                                        <?= $match['black']['id'] === $winnerId ? '<i class="fa fa-trophy" style="font-size:.7rem;"></i> ' : '' ?>
+                                                        <?= h($match['black']['username']) ?>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        <?php endforeach; ?>
+                                    </div>
+                                <?php endforeach; ?>
+                            </div>
+                        </div>
+                    </div>
+                <?php endif; ?>
+
+                <div class="surface surface-pad mt-3">
                     <div class="d-flex justify-content-between align-items-center mb-3">
                         <h3 style="margin:0;font-size:1.15rem;">Standings</h3>
                         <a class="tiny" href="<?= $this->Url->build(['controller' => 'Leaderboard', 'action' => 'tournament', $tournament->get('id')]) ?>">
@@ -166,8 +418,12 @@ $percent = (int)$tournament->get('slots_filled_percent');
                             </table>
                         </div>
                         <p class="tiny muted mt-2">
-                            Tie-break order when points are level:
-                            <strong>points → match time → time bonus → wins → rating → registration order</strong>.
+                            <?= $isLeaguePlayoffs
+                                ? 'Tie-break order when league points are level:'
+                                : 'Tie-break order when points are level:' ?>
+                            <strong><?= $isLeaguePlayoffs
+                                ? 'points → Sonneborn–Berger → Buchholz → match time → time bonus → wins → rating → registration order'
+                                : 'points → match time → time bonus → wins → rating → registration order' ?></strong>.
                             The "Tie-break basis" column shows which criterion separated each player from the one above.
                         </p>
                     <?php endif; ?>
@@ -199,7 +455,7 @@ $percent = (int)$tournament->get('slots_filled_percent');
                 <div class="surface surface-pad mt-3">
                     <h3 style="margin:0 0 .9rem;font-size:1.05rem;">Rules</h3>
                     <p class="muted tiny" style="white-space:pre-line;">
-                        <?= h((string)($tournament->get('rules') ?: 'Standard arena rules. Win = 3 points, draw = 1 point, loss = 0 points, plus up to 2 time bonus points for every game.')) ?>
+                        <?= h((string)($tournament->get('rules') ?: $defaultRules)) ?>
                     </p>
                 </div>
 

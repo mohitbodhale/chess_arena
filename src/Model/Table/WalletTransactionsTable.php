@@ -38,6 +38,8 @@ class WalletTransactionsTable extends Table
     public const TYPES = [
         'signup_bonus',
         'deposit',
+        'withdrawal',
+        'withdrawal_refund',
         'entry_fee',
         'entry_refund',
         'prize',

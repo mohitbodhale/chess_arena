@@ -53,7 +53,7 @@ $title = $this->fetch('title') ?: 'Chess Arena';
         <ul class="navbar-nav ml-auto align-items-center">
             <?php if ($currentUser !== null) : ?>
                 <li class="nav-item mr-3">
-                    <span class="pill is-open" style="text-transform:none;letter-spacing:.02em;">
+                    <span class="pill is-open admin-user-pill" style="text-transform:none;letter-spacing:.02em;">
                         <?= h($currentUser->get('username')) ?>
                         <span class="ml-1" style="opacity:.7;">· <?= h((string)$currentRole) ?></span>
                     </span>
@@ -91,7 +91,7 @@ $title = $this->fetch('title') ?: 'Chess Arena';
                     <li class="nav-header">Play</li>
                     <li class="nav-item">
                         <a href="<?= $this->Url->build('/lobby') ?>" class="nav-link">
-                            <i class="nav-icon fa fa-layer-group"></i>
+                            <i class="fa fa-simplybuilt nav-icon"></i>
                             <p>Tournament lobby</p>
                         </a>
                     </li>
@@ -112,7 +112,7 @@ $title = $this->fetch('title') ?: 'Chess Arena';
                         <li class="nav-header">Admin</li>
                         <li class="nav-item">
                             <a href="<?= $this->Url->build('/admin') ?>" class="nav-link">
-                                <i class="nav-icon fa fa-gauge-high"></i>
+                                <i class="fa fa-cubes nav-icon"></i>
                                 <p>Dashboard</p>
                             </a>
                         </li>
@@ -124,8 +124,35 @@ $title = $this->fetch('title') ?: 'Chess Arena';
                         </li>
                         <li class="nav-item">
                             <a href="<?= $this->Url->build('/admin/wallet') ?>" class="nav-link">
-                                <i class="nav-icon fa fa-file-invoice-dollar"></i>
+                                <i class="fa fa-money nav-icon"></i>
                                 <p>Wallet auditor</p>
+                            </a>
+                            <ul class="nav nav-treeview" style="display:block;">
+                                <li class="nav-item">
+                                    <a href="<?= $this->Url->build('/admin/deposit-requests') ?>" class="nav-link">
+                                        <i class="nav-icon fa fa-circle" style="font-size:.45rem;"></i>
+                                        <p>Deposit requests</p>
+                                    </a>
+                                </li>
+                                <li class="nav-item">
+                                    <a href="<?= $this->Url->build('/admin/withdrawal-requests') ?>" class="nav-link">
+                                        <i class="nav-icon fa fa-circle" style="font-size:.45rem;"></i>
+                                        <p>Withdrawal requests</p>
+                                    </a>
+                                </li>
+                            </ul>
+                        </li>
+                        <li class="nav-header">Settings</li>
+                        <li class="nav-item">
+                            <a href="<?= $this->Url->build('/admin/payment-settings') ?>" class="nav-link">
+                                <i class="nav-icon fa fa-qrcode"></i>
+                                <p>Payment settings</p>
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a href="<?= $this->Url->build('/admin/signup-settings') ?>" class="nav-link">
+                                <i class="nav-icon fa fa-gift"></i>
+                                <p>Signup bonus</p>
                             </a>
                         </li>
                         <li class="nav-item">

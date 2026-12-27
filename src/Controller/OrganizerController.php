@@ -12,6 +12,7 @@ use App\Service\Tournament\PayoutService;
 use App\Service\Tournament\TournamentService;
 use Cake\Event\EventInterface;
 use Psr\Http\Message\ResponseInterface;
+use RuntimeException;
 
 /**
  * The workspace of an organizer.
@@ -157,8 +158,8 @@ class OrganizerController extends AppController
             $data = $this->request->getData();
             // The platform fee belongs to the administration.
             unset($data['platform_fee']);
-            $data['prize_breakdown'] = $this->payoutService->templateRows(
-                (string)($data['prize_template'] ?? 'top3'),
+            $data['prize_breakdown'] = $this->payoutService->podiumBreakdown(
+                (int)($data['max_slots'] ?? 64),
             );
 
             try {
@@ -166,7 +167,7 @@ class OrganizerController extends AppController
                 $this->Flash->success(sprintf('The contest "%s" is live for entries.', $tournament->get('title')));
 
                 return $this->redirect(['action' => 'slots', $tournament->get('id')]);
-            } catch (\RuntimeException $exception) {
+            } catch (RuntimeException $exception) {
                 $this->Flash->error($exception->getMessage());
             }
         }
@@ -192,11 +193,12 @@ class OrganizerController extends AppController
 
         if ($this->request->is('post')) {
             $data = $this->request->getData();
+            unset($data['tournament_format'], $data['total_rounds']);
             // The platform fee belongs to the administration.
             unset($data['platform_fee']);
-            if (!empty($data['prize_template'])) {
-                $data['prize_breakdown'] = $this->payoutService->templateRows((string)$data['prize_template']);
-            }
+            $maxSlots = (int)($data['max_slots'] ?? $tournament->get('max_slots'));
+            $data['prize_breakdown'] = $this->payoutService->podiumBreakdown($maxSlots);
+            $data['prize_winners_count'] = min(3, max(1, $maxSlots));
             $tournament = $this->Tournaments->patchEntity($tournament, $data);
             if ($this->Tournaments->save($tournament)) {
                 $this->Flash->success('The contest was updated.');
@@ -228,7 +230,14 @@ class OrganizerController extends AppController
         $registrations = $this->tournamentService->registrations((int)$tournament->get('id'));
         $matches = $this->Matches->find()
             ->where(['Matches.tournament_id' => $tournament->get('id')])
+            ->orderBy(['Matches.round_number' => 'ASC', 'Matches.id' => 'ASC'])
             ->contain(['WhitePlayers', 'BlackPlayers'])
+            ->all()
+            ->toList();
+        $roundByes = $this->getTableLocator()->get('TournamentByes')->find()
+            ->where(['TournamentByes.tournament_id' => $tournament->get('id')])
+            ->contain(['Users'])
+            ->orderBy(['TournamentByes.round_number' => 'ASC'])
             ->all()
             ->toList();
 
@@ -236,6 +245,8 @@ class OrganizerController extends AppController
             'tournament' => $tournament,
             'registrations' => $registrations,
             'matches' => $matches,
+            'roundProgress' => $this->matchService->roundProgress($tournament),
+            'roundByes' => $roundByes,
             'prizeRows' => $this->payoutService->rows($tournament),
             'currentUser' => $this->currentUser(),
             'currentRole' => $this->currentUser()?->getRoleName(),
@@ -255,8 +266,22 @@ class OrganizerController extends AppController
         $tournament = $this->Tournaments->get($id);
         $this->Authorization->authorize($tournament, 'manage');
 
-        $created = $this->matchService->start($tournament);
-        $this->Flash->success(sprintf('%d matches were created for %s.', $created, $tournament->get('title')));
+        try {
+            $created = $this->matchService->start($tournament);
+            if ($created === 0) {
+                $this->Flash->error('Register at least two players before starting this contest.');
+            } else {
+                $matchLabel = $created === 1 ? 'match' : 'matches';
+                $this->Flash->success(sprintf(
+                    '%d %s created for round 1 of %s.',
+                    $created,
+                    $matchLabel,
+                    $tournament->get('title'),
+                ));
+            }
+        } catch (RuntimeException $exception) {
+            $this->Flash->error($exception->getMessage());
+        }
 
         return $this->redirect(['action' => 'slots', $tournament->get('id')]);
     }
@@ -274,12 +299,16 @@ class OrganizerController extends AppController
         $tournament = $this->Tournaments->get($id);
         $this->Authorization->authorize($tournament, 'manage');
 
-        $result = $this->tournamentService->settle($tournament, $this->currentUserId());
-        $this->Flash->success(sprintf(
-            'The contest was settled. ₹%s was paid out and ₹%s went to the platform.',
-            number_format(array_sum($result['payouts']), 2),
-            number_format($result['platform_revenue'], 2),
-        ));
+        try {
+            $result = $this->tournamentService->settle($tournament, $this->currentUserId());
+            $this->Flash->success(sprintf(
+                'The contest was settled. ₹%s was paid out and ₹%s went to the platform.',
+                number_format(array_sum($result['payouts']), 2),
+                number_format($result['platform_revenue'], 2),
+            ));
+        } catch (RuntimeException $exception) {
+            $this->Flash->error($exception->getMessage());
+        }
 
         return $this->redirect(['action' => 'slots', $tournament->get('id')]);
     }

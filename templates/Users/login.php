@@ -19,10 +19,10 @@ $this->assign('title', 'Sign in');
 
         <?= $this->Form->create(null, ['class' => 'needs-validation', 'novalidate' => true]) ?>
         <div class="field">
-            <?= $this->Form->label('email', 'Email') ?>
-            <?= $this->Form->text('email', [
+            <?= $this->Form->label('identifier', 'Username or email') ?>
+            <?= $this->Form->text('identifier', [
                 'class' => 'form-control',
-                'placeholder' => 'you@example.com',
+                'placeholder' => 'Enter your username or email',
                 'autocomplete' => 'username',
                 'required' => true,
             ]) ?>

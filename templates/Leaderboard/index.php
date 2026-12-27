@@ -12,7 +12,7 @@ $this->assign('title', 'Leaderboard');
     <div class="shell">
         <span class="eyebrow">Live leaderboard</span>
         <h1>The arena standings.</h1>
-        <p>Points first, then time bonus, then wins. Exactly how the prize money is split.</p>
+        <p>League standings use chess points with Sonneborn–Berger and Buchholz tie-breaks. Four-or-more-player league fields use playoffs to decide the podium; elimination contests use their final matches.</p>
     </div>
 </div>
 

@@ -84,6 +84,94 @@ class WalletService
     }
 
     /**
+     * Reserve a withdrawal from deposit balance first, then winnings balance.
+     *
+     * @param \App\Model\Entity\User $user The player.
+     * @param float $amount Amount to reserve.
+     * @param int $requestId Withdrawal request id.
+     * @return array{deposit_amount: float, winnings_amount: float}|false
+     */
+    public function reserveWithdrawal(User $user, float $amount, int $requestId): array|false
+    {
+        $amount = round(abs($amount), 2);
+        $depositBalance = round((float)$user->get('deposit_balance'), 2);
+        $winningsBalance = round((float)$user->get('winnings_balance'), 2);
+        if ($amount <= 0 || round($depositBalance + $winningsBalance, 2) < $amount) {
+            return false;
+        }
+
+        $depositAmount = min($depositBalance, $amount);
+        $winningsAmount = round($amount - $depositAmount, 2);
+        if ($winningsAmount > $winningsBalance) {
+            return false;
+        }
+
+        $user->set([
+            'deposit_balance' => round($depositBalance - $depositAmount, 2),
+            'winnings_balance' => round($winningsBalance - $winningsAmount, 2),
+        ]);
+
+        if (!$this->writeLedger(
+            $user,
+            'withdrawal',
+            'debit',
+            $amount,
+            \sprintf('Withdrawal request #%d reserved', $requestId),
+            null,
+            null,
+            $user->getTotalBalance(),
+        )) {
+            return false;
+        }
+
+        return [
+            'deposit_amount' => $depositAmount,
+            'winnings_amount' => $winningsAmount,
+        ];
+    }
+
+    /**
+     * Return reserved funds when an administrator rejects a withdrawal.
+     *
+     * @param \App\Model\Entity\User $user The player.
+     * @param float $depositAmount Amount reserved from deposit balance.
+     * @param float $winningsAmount Amount reserved from winnings balance.
+     * @param int $requestId Withdrawal request id.
+     * @param int $processedBy Administrator id.
+     * @return bool Whether the refund was recorded.
+     */
+    public function refundWithdrawal(
+        User $user,
+        float $depositAmount,
+        float $winningsAmount,
+        int $requestId,
+        int $processedBy,
+    ): bool {
+        $depositAmount = round($depositAmount, 2);
+        $winningsAmount = round($winningsAmount, 2);
+        $amount = round($depositAmount + $winningsAmount, 2);
+        if ($depositAmount < 0 || $winningsAmount < 0 || $amount <= 0) {
+            return false;
+        }
+
+        $user->set([
+            'deposit_balance' => round((float)$user->get('deposit_balance') + $depositAmount, 2),
+            'winnings_balance' => round((float)$user->get('winnings_balance') + $winningsAmount, 2),
+        ]);
+
+        return $this->writeLedger(
+            $user,
+            'withdrawal_refund',
+            'credit',
+            $amount,
+            \sprintf('Rejected withdrawal request #%d refunded', $requestId),
+            null,
+            $processedBy,
+            $user->getTotalBalance(),
+        );
+    }
+
+    /**
      * Move money in either direction, used by the admin wallet auditor.
      *
      * @param \App\Model\Entity\User $user The player.
@@ -164,6 +252,7 @@ class WalletService
         string $description,
         ?int $tournamentId,
         ?int $createdBy,
+        ?float $balanceAfter = null,
     ): bool {
         /** @var \App\Model\Table\WalletTransactionsTable $transactions */
         $transactions = $this->getTableLocator()->get('WalletTransactions');
@@ -174,7 +263,7 @@ class WalletService
             'type' => $type,
             'direction' => $direction,
             'amount' => $amount,
-            'balance_after' => round((float)$user->get('deposit_balance'), 2),
+            'balance_after' => round($balanceAfter ?? (float)$user->get('deposit_balance'), 2),
             'description' => $description,
             'created_by' => $createdBy,
         ]);

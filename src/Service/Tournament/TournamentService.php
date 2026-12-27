@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Service\Tournament;
 
 use App\Model\Entity\Tournament;
+use App\Model\Entity\ArenaMatch;
 use App\Model\Entity\TournamentRegistration;
 use App\Model\Entity\User;
 use App\Model\Table\TournamentRegistrationsTable;
@@ -74,17 +75,13 @@ class TournamentService
         $maxSlots = (int)($data['max_slots'] ?? 64);
         $entryFee = round((float)($data['entry_fee'] ?? 0), 2);
 
-        $breakdown = $data['prize_breakdown'] ?? null;
-        if (!is_array($breakdown) || $breakdown === []) {
-            $winnerCount = (int)($data['prize_winners_count'] ?? 0);
-            if ($winnerCount > 0) {
-                $breakdown = $this->payouts->breakdownByWinnerCount($maxSlots, $winnerCount);
-            } else {
-                $breakdown = $this->payouts->defaultBreakdown($maxSlots);
-            }
-        }
-
         $platformFee = $this->platformFee($data);
+        $tournamentFormat = (string)($data['tournament_format'] ?? 'league_playoffs');
+        if (!in_array($tournamentFormat, ['swiss', 'elimination', 'league_playoffs'], true)) {
+            throw new RuntimeException('Choose Swiss, single-elimination, or league-and-playoffs format.');
+        }
+        $breakdown = $this->payouts->podiumBreakdown($maxSlots);
+        $plannedRounds = max(1, (int)ceil(log(max(2, $maxSlots), 2)));
 
         $prizePool = isset($data['prize_pool']) && (float)$data['prize_pool'] > 0
             ? round((float)$data['prize_pool'], 2)
@@ -101,8 +98,11 @@ class TournamentService
             'max_slots' => $maxSlots,
             'filled_slots' => 0,
             'status' => 'Upcoming',
+            'tournament_format' => $tournamentFormat,
+            'total_rounds' => $plannedRounds,
             'organizer_id' => $organizerId,
             'prize_breakdown' => $breakdown,
+            'prize_winners_count' => min(3, max(1, $maxSlots)),
             'base_seconds' => (int)($data['base_seconds'] ?? $meta['base']),
             'increment_seconds' => (int)($data['increment_seconds'] ?? $meta['increment']),
             'rules' => (string)($data['rules'] ?? ''),
@@ -326,10 +326,313 @@ class TournamentService
     public function standings(int $tournamentId): array
     {
         $registrations = $this->registrations($tournamentId);
-
         $durations = $this->matchDurations($tournamentId);
+        $tournament = $this->getTableLocator()->get('Tournaments')->get($tournamentId);
+        $tieBreakScores = $tournament->get('tournament_format') === 'league_playoffs'
+            ? $this->leagueTieBreakScores($tournament, $registrations)
+            : [];
+        $placements = match ($tournament->get('tournament_format')) {
+            'elimination' => $this->eliminationPlacements($tournament),
+            'league_playoffs' => $this->leaguePlayoffPlacements(
+                $tournament,
+                $registrations,
+                $durations,
+                $tieBreakScores,
+            ),
+            default => [],
+        };
 
-        return $this->ranking->rank($registrations, $durations);
+        return $this->ranking->rank($registrations, $durations, $placements, $tieBreakScores);
+    }
+
+    /**
+     * Resolve the top three from the league standings or completed playoffs.
+     *
+     * @param \App\Model\Entity\Tournament $tournament Tournament.
+     * @param array<int, \App\Model\Entity\TournamentRegistration> $registrations Entrants.
+     * @param array<int, float> $durations Match durations.
+     * @param array<int, array<string, float>> $tieBreakScores League tie-break scores.
+     * @return array<int, int> User id to official place.
+     */
+    protected function leaguePlayoffPlacements(
+        Tournament $tournament,
+        array $registrations,
+        array $durations,
+        array $tieBreakScores,
+    ): array {
+        $playerCount = count($registrations);
+        if ($playerCount < 2) {
+            return [];
+        }
+        $leagueRounds = (new RoundRobinSchedule())->roundCount($playerCount);
+        if ($playerCount < 4) {
+            if (!(new MatchService())->roundProgress($tournament)['can_settle']) {
+                return [];
+            }
+            $ranked = $this->ranking->rank($registrations, $durations, [], $tieBreakScores);
+            $placements = [];
+            foreach (array_slice($ranked, 0, 3, true) as $rank => $registration) {
+                $placements[(int)$registration->get('user_id')] = (int)$rank;
+            }
+
+            return $placements;
+        }
+
+        $matches = $this->getTableLocator()->get('Matches');
+        $final = $matches->find()
+            ->where([
+                'tournament_id' => $tournament->get('id'),
+                'round_number' => $leagueRounds + 2,
+                'is_tiebreak' => false,
+                'is_third_place' => false,
+            ])
+            ->first();
+        $thirdPlace = $matches->find()
+            ->where([
+                'tournament_id' => $tournament->get('id'),
+                'round_number' => $leagueRounds + 2,
+                'is_tiebreak' => false,
+                'is_third_place' => true,
+            ])
+            ->first();
+        if (
+            $final === null
+            || $thirdPlace === null
+            || $final->get('status') !== 'Completed'
+            || $thirdPlace->get('status') !== 'Completed'
+            || !$this->hasDecisiveEliminationResult($final)
+            || !$this->hasDecisiveEliminationResult($thirdPlace)
+        ) {
+            return [];
+        }
+
+        $finalResult = $this->decisiveEliminationResult($final);
+        $thirdPlaceResult = $this->decisiveEliminationResult($thirdPlace);
+
+        return [
+            $finalResult['winner'] => 1,
+            $finalResult['loser'] => 2,
+            $thirdPlaceResult['winner'] => 3,
+        ];
+    }
+
+    /**
+     * Calculate round-robin tie-breaks from league games only.
+     *
+     * Sonneborn-Berger is followed by Buchholz when league points are tied.
+     *
+     * @param \App\Model\Entity\Tournament $tournament Tournament.
+     * @param array<int, \App\Model\Entity\TournamentRegistration> $registrations Entrants.
+     * @return array<int, array{sonneborn_berger: float, buchholz: float}>
+     */
+    protected function leagueTieBreakScores(Tournament $tournament, array $registrations): array
+    {
+        if (count($registrations) < 2) {
+            return [];
+        }
+        $leagueRounds = (new RoundRobinSchedule())->roundCount(count($registrations));
+        $leaguePoints = [];
+        $opponents = [];
+        foreach ($registrations as $registration) {
+            $userId = (int)$registration->get('user_id');
+            $leaguePoints[$userId] = 0.0;
+            $opponents[$userId] = [];
+        }
+
+        $matches = $this->getTableLocator()->get('Matches')->find()
+            ->where([
+                'tournament_id' => $tournament->get('id'),
+                'round_number <=' => $leagueRounds,
+                'is_tiebreak' => false,
+                'is_third_place' => false,
+            ])
+            ->all();
+        foreach ($matches as $match) {
+            $whiteId = (int)$match->get('white_player_id');
+            $blackId = (int)$match->get('black_player_id');
+            if (!isset($leaguePoints[$whiteId], $leaguePoints[$blackId])) {
+                continue;
+            }
+            $points = match ($match->get('result')) {
+                'White_Win' => [1.0, 0.0],
+                'Black_Win' => [0.0, 1.0],
+                'Draw' => [0.5, 0.5],
+                default => null,
+            };
+            if ($points === null) {
+                continue;
+            }
+
+            [$whitePoints, $blackPoints] = $points;
+            $leaguePoints[$whiteId] += $whitePoints;
+            $leaguePoints[$blackId] += $blackPoints;
+            $opponents[$whiteId][] = [$blackId, $whitePoints];
+            $opponents[$blackId][] = [$whiteId, $blackPoints];
+        }
+
+        $byes = $this->getTableLocator()->get('TournamentByes')->find()
+            ->where([
+                'tournament_id' => $tournament->get('id'),
+                'round_number <=' => $leagueRounds,
+            ])
+            ->all();
+        foreach ($byes as $bye) {
+            $userId = (int)$bye->get('user_id');
+            if (isset($leaguePoints[$userId])) {
+                $leaguePoints[$userId] += (float)$bye->get('points_awarded');
+            }
+        }
+
+        $scores = [];
+        foreach ($opponents as $userId => $played) {
+            $sonnebornBerger = 0.0;
+            $buchholz = 0.0;
+            foreach ($played as [$opponentId, $pointsScored]) {
+                $opponentScore = $leaguePoints[$opponentId] ?? 0.0;
+                $sonnebornBerger += $pointsScored * $opponentScore;
+                $buchholz += $opponentScore;
+            }
+            $scores[$userId] = [
+                'sonneborn_berger' => $sonnebornBerger,
+                'buchholz' => $buchholz,
+            ];
+        }
+
+        return $scores;
+    }
+
+    /**
+     * Resolve championship placements from the final and third-place games.
+     *
+     * @param \App\Model\Entity\Tournament $tournament Tournament.
+     * @return array<int, int> User id to official place.
+     */
+    protected function eliminationPlacements(Tournament $tournament): array
+    {
+        $matches = $this->getTableLocator()->get('Matches');
+        $finals = $matches->find()
+            ->where([
+                'tournament_id' => $tournament->get('id'),
+                'round_number' => $tournament->get('total_rounds'),
+                'is_tiebreak' => false,
+                'is_third_place' => false,
+            ])
+            ->all()
+            ->toList();
+        $final = $finals[0] ?? null;
+        if (
+            $final === null
+            || $final->get('status') !== 'Completed'
+            || !$this->hasDecisiveEliminationResult($final)
+        ) {
+            return [];
+        }
+
+        $finalResult = $this->decisiveEliminationResult($final);
+        $placements = [
+            $finalResult['winner'] => 1,
+            $finalResult['loser'] => 2,
+        ];
+
+        $thirdPlace = $matches->find()
+            ->where([
+                'tournament_id' => $tournament->get('id'),
+                'round_number' => $tournament->get('total_rounds'),
+                'is_tiebreak' => false,
+                'is_third_place' => true,
+            ])
+            ->first();
+        if ($thirdPlace !== null) {
+            if (
+                $thirdPlace->get('status') !== 'Completed'
+                || !$this->hasDecisiveEliminationResult($thirdPlace)
+            ) {
+                return [];
+            }
+            $thirdPlaceResult = $this->decisiveEliminationResult($thirdPlace);
+            $placements[$thirdPlaceResult['winner']] = 3;
+
+            return $placements;
+        }
+
+        if ((int)$tournament->get('filled_slots') !== 3) {
+            return $placements;
+        }
+
+        $firstRoundMatch = $matches->find()
+            ->where([
+                'tournament_id' => $tournament->get('id'),
+                'round_number' => (int)$tournament->get('total_rounds') - 1,
+                'is_tiebreak' => false,
+                'is_third_place' => false,
+            ])
+            ->first();
+        if (
+            $firstRoundMatch !== null
+            && $firstRoundMatch->get('status') === 'Completed'
+            && $this->hasDecisiveEliminationResult($firstRoundMatch)
+        ) {
+            $placements[$this->decisiveEliminationResult($firstRoundMatch)['loser']] = 3;
+        }
+
+        return $placements;
+    }
+
+    /**
+     * Get both players' placements from a completed elimination pairing.
+     *
+     * @param \App\Model\Entity\ArenaMatch $match The original pairing.
+     * @return array{winner: int, loser: int}
+     */
+    protected function decisiveEliminationResult(ArenaMatch $match): array
+    {
+        if ($match->get('result') === 'Draw') {
+            $match = $this->getTableLocator()->get('Matches')->find()
+                ->where([
+                    'tiebreak_for_match_id' => $match->get('id'),
+                    'result IN' => ['White_Win', 'Black_Win'],
+                ])
+                ->orderBy(['id' => 'DESC'])
+                ->first();
+            if ($match === null) {
+                throw new RuntimeException('A drawn elimination game is missing its decisive tiebreak.');
+            }
+        }
+
+        if ($match->get('result') === 'White_Win') {
+            return [
+                'winner' => (int)$match->get('white_player_id'),
+                'loser' => (int)$match->get('black_player_id'),
+            ];
+        }
+        if ($match->get('result') === 'Black_Win') {
+            return [
+                'winner' => (int)$match->get('black_player_id'),
+                'loser' => (int)$match->get('white_player_id'),
+            ];
+        }
+
+        throw new RuntimeException('An elimination pairing has no decisive winner.');
+    }
+
+    /**
+     * Whether a knockout game has a winner, including a completed tiebreak.
+     *
+     * @param \App\Model\Entity\ArenaMatch $match Original knockout game.
+     * @return bool
+     */
+    protected function hasDecisiveEliminationResult(ArenaMatch $match): bool
+    {
+        if ($match->get('result') !== 'Draw') {
+            return in_array($match->get('result'), ['White_Win', 'Black_Win'], true);
+        }
+
+        return $this->getTableLocator()->get('Matches')->find()
+            ->where([
+                'tiebreak_for_match_id' => $match->get('id'),
+                'result IN' => ['White_Win', 'Black_Win'],
+            ])
+            ->count() > 0;
     }
 
     /**
@@ -394,9 +697,57 @@ class TournamentService
      */
     public function rankingTieBreakBasis(TournamentRegistration $a, TournamentRegistration $b, int $tournamentId): ?string
     {
-        $durations = $this->matchDurations($tournamentId);
+        $tournament = $this->getTableLocator()->get('Tournaments')->get($tournamentId);
+        $tieBreakScores = [];
+        if ($tournament->get('tournament_format') === 'elimination') {
+            $placements = $this->eliminationPlacements($tournament);
+            $placeA = $placements[(int)$a->get('user_id')] ?? null;
+            $placeB = $placements[(int)$b->get('user_id')] ?? null;
 
-        return $this->ranking->tieBreakBasis($a, $b, $durations);
+            if ($placeA !== null && $placeB !== null) {
+                if (in_array($placeA, [1, 2], true) && in_array($placeB, [1, 2], true)) {
+                    return 'Championship final';
+                }
+                if (
+                    (in_array($placeA, [2, 3], true) && (int)$tournament->get('filled_slots') >= 4)
+                    || (in_array($placeB, [2, 3], true) && (int)$tournament->get('filled_slots') >= 4)
+                ) {
+                    return 'Championship final and third-place playoff';
+                }
+                if ((int)$tournament->get('filled_slots') === 3 && ($placeA === 3 || $placeB === 3)) {
+                    return 'First-round result';
+                }
+            }
+        } elseif ($tournament->get('tournament_format') === 'league_playoffs') {
+            $allRegistrations = $this->registrations($tournamentId);
+            $tieBreakScores = $this->leagueTieBreakScores($tournament, $allRegistrations);
+            $placements = $this->leaguePlayoffPlacements(
+                $tournament,
+                $allRegistrations,
+                $this->matchDurations($tournamentId),
+                $tieBreakScores,
+            );
+            $placeA = $placements[(int)$a->get('user_id')] ?? null;
+            $placeB = $placements[(int)$b->get('user_id')] ?? null;
+            if ($placeA !== null && $placeB !== null) {
+                if (count($allRegistrations) < 4) {
+                    return 'League standings';
+                }
+                if (in_array($placeA, [1, 2], true) && in_array($placeB, [1, 2], true)) {
+                    return 'Championship final';
+                }
+                if ($placeA === 3 || $placeB === 3) {
+                    return 'Third-place playoff';
+                }
+            }
+        }
+
+        $durations = $this->matchDurations($tournamentId);
+        $tieBreakScores = $tournament->get('tournament_format') === 'league_playoffs'
+            ? $tieBreakScores
+            : [];
+
+        return $this->ranking->tieBreakBasis($a, $b, $durations, $tieBreakScores);
     }
 
     /**
@@ -415,6 +766,20 @@ class TournamentService
         $tournaments = $this->getTableLocator()->get('Tournaments');
         /** @var \App\Model\Table\TournamentRegistrationsTable $registrations */
         $registrations = $this->getTableLocator()->get('TournamentRegistrations');
+
+        if ($tournament->get('status') === 'Completed') {
+            throw new RuntimeException('This contest has already been settled.');
+        }
+
+        if (in_array($tournament->get('tournament_format'), ['swiss', 'elimination', 'league_playoffs'], true)) {
+            $progress = (new MatchService())->roundProgress($tournament);
+            if (!$progress['can_settle']) {
+                throw new RuntimeException(sprintf(
+                    'Payouts are available after all %d tournament rounds have been completed.',
+                    $progress['total_rounds'],
+                ));
+            }
+        }
 
         $standings = $this->standings((int)$tournament->get('id'));
 
@@ -453,8 +818,17 @@ class TournamentService
             $tournament,
             $createdBy,
             $platformAccount,
-            $platformCut
+            $platformCut,
         ): void {
+            $lockedTournament = $tournaments->find()
+                ->select(['status'])
+                ->where(['Tournaments.id' => $tournament->get('id')])
+                ->epilog('FOR UPDATE')
+                ->first();
+            if ($lockedTournament === null || $lockedTournament->get('status') === 'Completed') {
+                throw new RuntimeException('This contest has already been settled.');
+            }
+
             foreach ($payouts as $registrationId => $amount) {
                 $registration = $byId[$registrationId] ?? null;
                 if ($registration === null) {
@@ -463,7 +837,7 @@ class TournamentService
 
                 $registration->set('prize_won', $amount);
                 $registration->set('status', 'Finished');
-                $registrations->save($registration);
+                $registrations->saveOrFail($registration);
 
                 $user = $registration->get('user');
                 if ($user === null) {
@@ -479,7 +853,7 @@ class TournamentService
                     $createdBy,
                     true,
                 );
-                $users->save($user);
+                $users->saveOrFail($user);
             }
 
             // The commission of the platform is the profit of the arena.
@@ -493,11 +867,11 @@ class TournamentService
                     $createdBy,
                     false,
                 );
-                $users->save($platformAccount);
+                $users->saveOrFail($platformAccount);
             }
 
             $tournament->set('status', 'Completed');
-            $tournaments->save($tournament);
+            $tournaments->saveOrFail($tournament);
         });
 
         return [

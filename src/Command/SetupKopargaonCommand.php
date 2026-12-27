@@ -136,7 +136,7 @@ class SetupKopargaonCommand extends Command
             'entry_fee' => 100,
             'max_slots' => 10,
             'platform_fee' => 10,
-            'rules' => 'Win = 3 points, draw = 1 point, loss = 0 points.',
+            'rules' => 'Swiss scoring: win = 1 point, draw = 0.5 points, loss = 0 points.',
             'start_time' => date('Y-m-d H:i:s'),
         ];
         if ($prizeCount !== null) {
@@ -172,22 +172,34 @@ class SetupKopargaonCommand extends Command
         $io->out(sprintf('<info>Matches created:</info> %d', $created));
 
         $matchesTable = $this->getTableLocator()->get('Matches');
-        $matches = $matchesTable->find()
-            ->where(['Matches.tournament_id' => $tournament->get('id')])
-            ->contain(['WhitePlayers', 'BlackPlayers'])
-            ->all()
-            ->toList();
+        $progress = $matchService->roundProgress($tournament);
+        while (!$progress['can_settle']) {
+            $matches = $matchesTable->find()
+                ->where([
+                    'Matches.tournament_id' => $tournament->get('id'),
+                    'Matches.status' => 'Live',
+                ])
+                ->contain(['WhitePlayers', 'BlackPlayers'])
+                ->all()
+                ->toList();
+            if ($matches === []) {
+                $io->error('The tournament cannot advance to its next Swiss round.');
 
-        foreach ($matches as $match) {
-            $result = $simulation->simulate($match, null, 160);
-            $io->out(sprintf(
-                '  Match #%d: %s vs %s -> %s (%d plies)',
-                (int)$match->get('id'),
-                $match->get('white_player')['username'] ?? '—',
-                $match->get('black_player')['username'] ?? '—',
-                $result['result'],
-                $result['moves']
-            ));
+                return static::CODE_ERROR;
+            }
+            foreach ($matches as $match) {
+                $result = $simulation->simulate($match, null, 160);
+                $io->out(sprintf(
+                    '  Round %d match #%d: %s vs %s -> %s (%d plies)',
+                    (int)$match->get('round_number'),
+                    (int)$match->get('id'),
+                    $match->get('white_player')['username'] ?? '—',
+                    $match->get('black_player')['username'] ?? '—',
+                    $result['result'],
+                    $result['moves'],
+                ));
+            }
+            $progress = $matchService->roundProgress($tournament);
         }
 
         $settlement = $tournamentService->settle($tournament, (int)$organizer->get('id'));

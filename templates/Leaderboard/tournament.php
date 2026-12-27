@@ -73,9 +73,20 @@ $this->assign('title', 'Standings');
                 </table>
             </div>
             <p class="tiny muted mt-2">
-                Tie-break order when points are level:
-                <strong>points → match time → time bonus → wins → rating → registration order</strong>.
-                The "Tie-break basis" column shows which criterion separated each player from the one above.
+                <?php if (in_array($tournament->get('tournament_format'), ['elimination', 'league_playoffs'], true)) : ?>
+                    <?php if ($tournament->get('tournament_format') === 'league_playoffs') : ?>
+                        League ties use Sonneborn–Berger, then Buchholz. Fields with fewer than
+                        four players finish by league standings; larger fields decide the podium
+                        through the championship final and third-place playoff.
+                    <?php else : ?>
+                        Official podium places are decided by the championship final and third-place playoff.
+                        For a three-player field, the first-round loser takes third place.
+                    <?php endif; ?>
+                <?php else : ?>
+                    Tie-break order when points are level:
+                    <strong>points → match time → time bonus → wins → rating → registration order</strong>.
+                    The "Tie-break basis" column shows which criterion separated each player from the one above.
+                <?php endif; ?>
             </p>
         </div>
 

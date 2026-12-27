@@ -19,6 +19,8 @@ use Cake\ORM\Entity;
  * @property int $max_slots
  * @property int $filled_slots
  * @property string $status
+ * @property string $tournament_format
+ * @property int $total_rounds
  * @property int|null $organizer_id
  * @property array<int, array<string, mixed>> $prize_breakdown
  * @property int $base_seconds
@@ -54,6 +56,8 @@ class Tournament extends Entity
         'max_slots' => true,
         'filled_slots' => true,
         'status' => true,
+        'tournament_format' => true,
+        'total_rounds' => true,
         'organizer_id' => true,
         'prize_breakdown' => true,
         'base_seconds' => true,

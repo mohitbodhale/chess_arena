@@ -7,10 +7,15 @@
  * @var array<\App\Model\Entity\TournamentRegistration> $registrations
  * @var array<\App\Model\Entity\ArenaMatch> $matches
  * @var array<int, array<string, mixed>> $prizeRows
+ * @var array<string, mixed> $roundProgress
+ * @var array<\App\Model\Entity\TournamentBye> $roundByes
  * @var string $manageBase
  */
 
 $status = (string)$tournament->get('status');
+$format = (string)$tournament->get('tournament_format');
+$isLeaguePlayoffs = $format === 'league_playoffs';
+$leagueRounds = (int)$roundProgress['total_rounds'] - ((int)$tournament->get('filled_slots') >= 4 ? 2 : 0);
 ?>
 <div class="row">
     <div class="col-lg-4">
@@ -23,8 +28,34 @@ $status = (string)$tournament->get('status');
                 <p class="tiny muted" style="margin-bottom:1rem;">
                     <?= h((string)$tournament->get('category')) ?> ·
                     <?= h((string)$tournament->get('time_control')) ?> ·
+                    <?php if ($format === 'swiss') : ?>
+                        Swiss · <?= (int)$roundProgress['total_rounds'] ?> rounds
+                        <?= $status === 'Upcoming' ? '(adjusted to entrants at start)' : '' ?> ·
+                    <?php elseif ($isLeaguePlayoffs) : ?>
+                        League + playoffs · <?= $status === 'Upcoming'
+                            ? 'rounds set from entrants at start'
+                            : (int)$roundProgress['total_rounds'] . ' rounds' ?> ·
+                    <?php endif; ?>
                     <span class="pill <?= $status === 'Live' ? 'is-live' : 'is-done' ?>"><?= h($status) ?></span>
                 </p>
+
+                <?php if (in_array($format, ['swiss', 'league_playoffs'], true)) : ?>
+                    <div class="d-flex justify-content-between mt-3" style="font-size:.9rem;">
+                        <span class="muted">Round progress</span>
+                        <span class="mono">
+                            <?= (int)$roundProgress['current_round'] ?> / <?= (int)$roundProgress['total_rounds'] ?>
+                        </span>
+                    </div>
+                    <?php if (
+                        $status === 'Live'
+                        && !$roundProgress['can_settle']
+                        && in_array($format, ['swiss', 'elimination', 'league_playoffs'], true)
+                    ) : ?>
+                        <p class="tiny muted mt-2">
+                            The next round is paired automatically after every game in this round is decided.
+                        </p>
+                    <?php endif; ?>
+                <?php endif; ?>
 
                 <div class="slot-head">
                     <span><b><?= (int)$tournament->get('filled_slots') ?></b> of <?= (int)$tournament->get('max_slots') ?> seats</span>
@@ -80,11 +111,20 @@ $status = (string)$tournament->get('status');
                         ) ?>
                     <?php endif; ?>
                     <?php if ($status === 'Live') : ?>
-                        <?= $this->Form->postLink(
-                            'Settle payouts',
-                            $manageBase . '/settle/' . $tournament->get('id'),
-                            ['class' => 'btn-arena', 'confirm' => 'Settle this contest and pay the prize money?'],
-                        ) ?>
+                        <?php if (
+                            !in_array($format, ['swiss', 'elimination', 'league_playoffs'], true)
+                            || $roundProgress['can_settle']
+                        ) : ?>
+                            <?= $this->Form->postLink(
+                                'Settle payouts',
+                                $manageBase . '/settle/' . $tournament->get('id'),
+                                ['class' => 'btn-arena', 'confirm' => 'Settle this contest and pay the prize money?'],
+                            ) ?>
+                        <?php else : ?>
+                            <span class="btn-arena is-muted" aria-disabled="true" title="Complete all tournament rounds first">
+                                Complete all rounds to settle
+                            </span>
+                        <?php endif; ?>
                     <?php endif; ?>
                     <a class="btn-arena is-muted"
                        href="<?= $this->Url->build(['controller' => 'Tournaments', 'action' => 'view', $tournament->get('id')]) ?>">
@@ -163,6 +203,7 @@ $status = (string)$tournament->get('status');
                                             [
                                                 'class' => 'btn-arena is-muted',
                                                 'confirm' => 'Remove this player from the contest?',
+                                                'escape' => false,
                                             ],
                                         ) ?>
                                     <?php endif; ?>
@@ -179,11 +220,26 @@ $status = (string)$tournament->get('status');
             <div class="card-header">
                 <h3 class="card-title">Matches</h3>
             </div>
+            <?php if ($roundByes !== []) : ?>
+                <div class="card-body">
+                    <strong class="tiny">Round byes</strong>
+                    <?php foreach ($roundByes as $bye) : ?>
+                        <span class="pill is-open ml-2">
+                            Round <?= (int)$bye->get('round_number') ?>:
+                            <?= h((string)($bye->get('user')['username'] ?? 'Player')) ?>
+                            <?= $format === 'elimination'
+                            ? 'advanced with a bye'
+                            : '(+' . number_format((float)$bye->get('points_awarded'), 1) . ')' ?>
+                        </span>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
             <div class="card-body p-0">
                 <div class="table-responsive">
                     <table class="table mb-0">
                         <thead>
                         <tr>
+                            <th style="width:70px;">Round</th>
                             <th style="width:70px;">Match</th>
                             <th>White</th>
                             <th>Black</th>
@@ -195,13 +251,31 @@ $status = (string)$tournament->get('status');
                         <tbody>
                         <?php if ($matches === []) : ?>
                             <tr>
-                                <td colspan="6" class="muted" style="padding:2rem;text-align:center;">
+                                <td colspan="7" class="muted" style="padding:2rem;text-align:center;">
                                     No matches yet. Start the contest to pair the players.
                                 </td>
                             </tr>
                         <?php endif; ?>
                         <?php foreach ($matches as $match) : ?>
                             <tr>
+                                <td class="mono tiny">
+                                    <?php if ((bool)$match->get('is_third_place')) : ?>
+                                        Third-place playoff
+                                    <?php elseif ($isLeaguePlayoffs && (int)$match->get('round_number') <= $leagueRounds) : ?>
+                                        League · Round <?= (int)$match->get('round_number') ?>
+                                    <?php elseif ($isLeaguePlayoffs && (int)$match->get('round_number') === $leagueRounds + 1) : ?>
+                                        Semifinal
+                                    <?php elseif ($isLeaguePlayoffs && (int)$match->get('round_number') === (int)$tournament->get('total_rounds')) : ?>
+                                        Championship final
+                                    <?php elseif ($format === 'elimination' && (int)$match->get('round_number') === (int)$tournament->get('total_rounds')) : ?>
+                                        Championship final
+                                    <?php elseif ($format === 'elimination' && (int)$tournament->get('filled_slots') >= 4 && (int)$match->get('round_number') === (int)$tournament->get('total_rounds') - 1) : ?>
+                                        Semifinal
+                                    <?php else : ?>
+                                        <?= (int)$match->get('round_number') ?>
+                                    <?php endif; ?>
+                                    <?= (bool)$match->get('is_tiebreak') ? ' · Tiebreak' : '' ?>
+                                </td>
                                 <td class="mono tiny">#<?= (int)$match->get('id') ?></td>
                                 <td><?= h((string)($match->get('white_player')['username'] ?? '—')) ?></td>
                                 <td><?= h((string)($match->get('black_player')['username'] ?? '—')) ?></td>

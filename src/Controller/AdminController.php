@@ -15,7 +15,9 @@ use App\Service\Tournament\TimeControl;
 use App\Service\Tournament\TournamentService;
 use App\Service\Tournament\WalletService;
 use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\UploadedFileInterface;
 use Cake\Event\EventInterface;
+use RuntimeException;
 
 /**
  * The control room of the arena.
@@ -240,23 +242,12 @@ class AdminController extends AppController
             }
             $data['organizer_id'] = $organizerId;
 
-            // Prize winners count drives distribution. If not set, default ladder.
-            $winnerCount = (int)($data['prize_winners_count'] ?? 0);
-            if ($winnerCount > 0) {
-                $data['prize_breakdown'] = $this->payoutService->breakdownByWinnerCount(
-                    (int)($data['max_slots'] ?? 64),
-                    $winnerCount,
-                );
-            } else {
-                $data['prize_breakdown'] = $this->payouts->defaultBreakdown((int)($data['max_slots'] ?? 64));
-            }
-
             try {
                 $tournament = $this->tournamentService->create($data, (int)$data['organizer_id']);
                 $this->Flash->success(sprintf('The contest "%s" is live for entries.', $tournament->get('title')));
 
             return $this->redirect(['action' => 'slots', $tournament->get('id')]);
-            } catch (\RuntimeException $exception) {
+            } catch (RuntimeException $exception) {
                 $this->Flash->error($exception->getMessage());
             }
         }
@@ -282,17 +273,10 @@ class AdminController extends AppController
 
         if ($this->request->is('post')) {
             $data = $this->request->getData();
-            $winnerCount = (int)($data['prize_winners_count'] ?? 0);
-            if ($winnerCount > 0) {
-                $data['prize_breakdown'] = $this->payoutService->breakdownByWinnerCount(
-                    (int)($data['max_slots'] ?? $tournament->get('max_slots')),
-                    $winnerCount,
-                );
-            }
-            // Normalise empty prize_winners_count to null for the integer column.
-            if (!isset($data['prize_winners_count']) || (string)$data['prize_winners_count'] === '') {
-                $data['prize_winners_count'] = null;
-            }
+            unset($data['tournament_format'], $data['total_rounds']);
+            $maxSlots = (int)($data['max_slots'] ?? $tournament->get('max_slots'));
+            $data['prize_breakdown'] = $this->payoutService->podiumBreakdown($maxSlots);
+            $data['prize_winners_count'] = min(3, max(1, $maxSlots));
             $tournament = $this->Tournaments->patchEntity($tournament, $data);
             if ($this->Tournaments->save($tournament)) {
                 $this->Flash->success('The contest was updated.');
@@ -324,7 +308,14 @@ class AdminController extends AppController
         $registrations = $this->tournamentService->registrations((int)$tournament->get('id'));
         $matches = $this->Matches->find()
             ->where(['Matches.tournament_id' => $tournament->get('id')])
+            ->orderBy(['Matches.round_number' => 'ASC', 'Matches.id' => 'ASC'])
             ->contain(['WhitePlayers', 'BlackPlayers'])
+            ->all()
+            ->toList();
+        $roundByes = $this->getTableLocator()->get('TournamentByes')->find()
+            ->where(['TournamentByes.tournament_id' => $tournament->get('id')])
+            ->contain(['Users'])
+            ->orderBy(['TournamentByes.round_number' => 'ASC'])
             ->all()
             ->toList();
 
@@ -332,6 +323,8 @@ class AdminController extends AppController
             'tournament' => $tournament,
             'registrations' => $registrations,
             'matches' => $matches,
+            'roundProgress' => $this->matchService->roundProgress($tournament),
+            'roundByes' => $roundByes,
             'prizeRows' => $this->payoutService->rows($tournament),
             'currentUser' => $this->currentUser(),
             'currentRole' => $this->currentUser()?->getRoleName(),
@@ -380,8 +373,22 @@ class AdminController extends AppController
         $tournament = $this->Tournaments->get($id);
         $this->Authorization->authorize($tournament, 'manage');
 
-        $created = $this->matchService->start($tournament);
-        $this->Flash->success(sprintf('%d matches were created for %s.', $created, $tournament->get('title')));
+        try {
+            $created = $this->matchService->start($tournament);
+            if ($created === 0) {
+                $this->Flash->error('Register at least two players before starting this contest.');
+            } else {
+                $matchLabel = $created === 1 ? 'match' : 'matches';
+                $this->Flash->success(sprintf(
+                    '%d %s created for round 1 of %s.',
+                    $created,
+                    $matchLabel,
+                    $tournament->get('title'),
+                ));
+            }
+        } catch (RuntimeException $exception) {
+            $this->Flash->error($exception->getMessage());
+        }
 
         return $this->redirect(['action' => 'slots', $tournament->get('id')]);
     }
@@ -399,13 +406,17 @@ class AdminController extends AppController
         $tournament = $this->Tournaments->get($id);
         $this->Authorization->authorize($tournament, 'manage');
 
-        $result = $this->tournamentService->settle($tournament, $this->currentUserId());
-        $this->Flash->success(sprintf(
-            'The contest was settled. ₹%s was paid out, ₹%s is still unclaimed and ₹%s is platform revenue.',
-            number_format(array_sum($result['payouts']), 2),
-            number_format($result['unclaimed'], 2),
-            number_format($result['platform_revenue'], 2),
-        ));
+        try {
+            $result = $this->tournamentService->settle($tournament, $this->currentUserId());
+            $this->Flash->success(sprintf(
+                'The contest was settled. ₹%s was paid out, ₹%s is still unclaimed and ₹%s is platform revenue.',
+                number_format(array_sum($result['payouts']), 2),
+                number_format($result['unclaimed'], 2),
+                number_format($result['platform_revenue'], 2),
+            ));
+        } catch (RuntimeException $exception) {
+            $this->Flash->error($exception->getMessage());
+        }
 
         return $this->redirect(['action' => 'slots', $tournament->get('id')]);
     }
@@ -436,9 +447,143 @@ class AdminController extends AppController
             'entries' => $entries,
             'players' => $this->Users->find()->orderBy(['Users.username' => 'ASC'])->all(),
             'types' => WalletTransactionsTable::TYPES,
+            'pendingDepositCount' => $this->getTableLocator()->get('DepositRequests')
+                ->find()
+                ->where(['DepositRequests.status' => 'pending'])
+                ->count(),
+            'pendingWithdrawalCount' => $this->getTableLocator()->get('WithdrawalRequests')
+                ->find()
+                ->where(['WithdrawalRequests.status' => 'pending'])
+                ->count(),
             'currentUser' => $this->currentUser(),
             'currentRole' => $this->currentUser()?->getRoleName(),
         ]);
+    }
+
+    /**
+     * Configure the payment QR shown to players.
+     *
+     * @return \Cake\Http\Response|null
+     */
+    public function paymentSettings()
+    {
+        $this->request->allowMethod(['get', 'post']);
+
+        $settingsTable = $this->getTableLocator()->get('PaymentSettings');
+        $settings = $settingsTable->find()->where(['id' => 1])->first();
+
+        if ($this->request->is('post')) {
+            $upload = $this->request->getData('qr_image');
+            if (!$upload instanceof UploadedFileInterface || $upload->getError() !== UPLOAD_ERR_OK) {
+                $this->Flash->error('Choose a payment QR image to upload.');
+
+                return $this->redirect(['action' => 'paymentSettings']);
+            }
+
+            $size = $upload->getSize();
+            if ($size === null || $size < 1 || $size > 5 * 1024 * 1024) {
+                $this->Flash->error('The QR image must be larger than 0 bytes and no larger than 5 MB.');
+
+                return $this->redirect(['action' => 'paymentSettings']);
+            }
+
+            $temporaryPath = $upload->getStream()->getMetadata('uri');
+            if (!is_string($temporaryPath) || !is_file($temporaryPath)) {
+                $this->Flash->error('The uploaded QR image could not be read.');
+
+                return $this->redirect(['action' => 'paymentSettings']);
+            }
+
+            $imageInfo = getimagesize($temporaryPath);
+            $extensions = [
+                'image/png' => 'png',
+                'image/jpeg' => 'jpg',
+                'image/webp' => 'webp',
+            ];
+            $mimeType = is_array($imageInfo) ? ($imageInfo['mime'] ?? '') : '';
+            if (!isset($extensions[$mimeType])) {
+                $this->Flash->error('Upload a valid PNG, JPEG, or WebP QR image.');
+
+                return $this->redirect(['action' => 'paymentSettings']);
+            }
+
+            $directory = WWW_ROOT . 'uploads' . DIRECTORY_SEPARATOR . 'payment-qr';
+            if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
+                $this->Flash->error('The QR upload folder could not be created. Check the webroot folder permissions.');
+
+                return $this->redirect(['action' => 'paymentSettings']);
+            }
+
+            $fileName = bin2hex(random_bytes(16)) . '.' . $extensions[$mimeType];
+            $upload->moveTo($directory . DIRECTORY_SEPARATOR . $fileName);
+            $relativePath = 'uploads/payment-qr/' . $fileName;
+
+            if ($settings === null) {
+                $settings = $settingsTable->newEmptyEntity();
+                $settings->set('id', 1);
+            }
+            $settings->set('qr_image_path', $relativePath);
+
+            if (!$settingsTable->save($settings)) {
+                $this->Flash->error('The payment QR setting could not be saved.');
+
+                return $this->redirect(['action' => 'paymentSettings']);
+            }
+
+            $this->Flash->success('The payment QR has been updated.');
+
+            return $this->redirect(['action' => 'paymentSettings']);
+        }
+
+        $this->set([
+            'qrImagePath' => $settings?->get('qr_image_path'),
+            'currentUser' => $this->currentUser(),
+            'currentRole' => $this->currentUser()?->getRoleName(),
+        ]);
+    }
+
+    /**
+     * Configure the signup bonus for new players.
+     *
+     * @return void
+     */
+    public function signupSettings(): void
+    {
+        $settings = $this->getTableLocator()->get('PaymentSettings')->get(1);
+
+        $this->set([
+            'signupBonusEnabled' => (bool)$settings->get('signup_bonus_enabled'),
+            'currentUser' => $this->currentUser(),
+            'currentRole' => $this->currentUser()?->getRoleName(),
+        ]);
+    }
+
+    /**
+     * Enable or disable the wallet bonus for newly registered players.
+     *
+     * @return \Cake\Http\Response|null
+     */
+    public function saveSignupBonusSetting()
+    {
+        $this->request->allowMethod(['post']);
+
+        $settingsTable = $this->getTableLocator()->get('PaymentSettings');
+        $settings = $settingsTable->get(1);
+        $settings->set('signup_bonus_enabled', $this->request->getData('signup_bonus_enabled') === '1');
+
+        if (!$settingsTable->save($settings)) {
+            $this->Flash->error('The signup bonus setting could not be saved.');
+
+            return $this->redirect(['action' => 'signupSettings']);
+        }
+
+        $this->Flash->success(
+            $settings->get('signup_bonus_enabled')
+                ? 'The ₹1,000 signup bonus is enabled for new accounts.'
+                : 'The signup bonus is disabled for new accounts.',
+        );
+
+        return $this->redirect(['action' => 'signupSettings']);
     }
 
     /**
@@ -490,6 +635,12 @@ class AdminController extends AppController
         }
 
         if ($action === 'approve') {
+            if (trim((string)$depositRequest->get('utr_number')) === '') {
+                $this->Flash->error('This request cannot be approved until the player submits a payment reference.');
+
+                return $this->redirect(['action' => 'depositRequests']);
+            }
+
             $wallet = new WalletService();
             $user = $depositRequest->get('user');
 
@@ -528,6 +679,132 @@ class AdminController extends AppController
         }
 
         return $this->redirect(['action' => 'depositRequests']);
+    }
+
+    /**
+     * List player withdrawal requests for manual admin review.
+     *
+     * @return void
+     */
+    public function withdrawalRequests(): void
+    {
+        $query = $this->getTableLocator()->get('WithdrawalRequests')
+            ->find()
+            ->contain(['Users'])
+            ->orderBy(['WithdrawalRequests.status' => 'ASC', 'WithdrawalRequests.created_at' => 'DESC']);
+
+        $status = (string)($this->request->getQuery('status') ?? 'pending');
+        if (!in_array($status, ['pending', 'paid', 'rejected', ''], true)) {
+            $status = 'pending';
+        }
+        if ($status !== '') {
+            $query->where(['WithdrawalRequests.status' => $status]);
+        }
+
+        $this->set([
+            'requests' => $this->paginate($query, ['limit' => 25]),
+            'status' => $status,
+            'currentUser' => $this->currentUser(),
+            'currentRole' => $this->currentUser()?->getRoleName(),
+        ]);
+    }
+
+    /**
+     * Mark a manual payout as paid or reject it and return its reserved funds.
+     *
+     * @return \Cake\Http\Response|null
+     */
+    public function processWithdrawal()
+    {
+        $this->request->allowMethod(['post']);
+
+        $requestId = (int)$this->request->getData('request_id');
+        $action = (string)$this->request->getData('action');
+        if (!in_array($action, ['paid', 'reject'], true)) {
+            $this->Flash->error('Choose a valid withdrawal action.');
+
+            return $this->redirect(['action' => 'withdrawalRequests']);
+        }
+        $payoutReference = trim((string)$this->request->getData('payout_reference'));
+        if ($action === 'paid' && mb_strlen($payoutReference) > 100) {
+            $this->Flash->error('The payout reference must be no longer than 100 characters.');
+
+            return $this->redirect(['action' => 'withdrawalRequests']);
+        }
+
+        $withdrawals = $this->getTableLocator()->get('WithdrawalRequests');
+        $users = $this->getTableLocator()->get('Users');
+        $wallet = new WalletService();
+        $connection = $withdrawals->getConnection();
+        $processed = $connection->transactional(function () use (
+            $withdrawals,
+            $users,
+            $wallet,
+            $requestId,
+            $action,
+            $payoutReference,
+        ): bool {
+            $withdrawal = $withdrawals->find()
+                ->where([
+                    'WithdrawalRequests.id' => $requestId,
+                    'WithdrawalRequests.status' => 'pending',
+                ])
+                ->epilog('FOR UPDATE')
+                ->first();
+            if ($withdrawal === null) {
+                return false;
+            }
+
+            $withdrawal->set([
+                'status' => $action === 'paid' ? 'paid' : 'rejected',
+                'payout_reference' => $action === 'paid'
+                    ? ($payoutReference ?: null)
+                    : null,
+                'processed_by' => $this->currentUserId(),
+                'processed_at' => date('Y-m-d H:i:s'),
+            ]);
+            if (!$withdrawals->save($withdrawal)) {
+                return false;
+            }
+
+            if ($action === 'paid') {
+                return true;
+            }
+
+            $user = $users->find()
+                ->where(['Users.id' => $withdrawal->get('user_id')])
+                ->epilog('FOR UPDATE')
+                ->first();
+            if ($user === null) {
+                return false;
+            }
+
+            if (!$wallet->refundWithdrawal(
+                $user,
+                (float)$withdrawal->get('deposit_amount'),
+                (float)$withdrawal->get('winnings_amount'),
+                $requestId,
+                (int)$this->currentUserId(),
+            )) {
+                return false;
+            }
+
+            return $users->save($user) !== false;
+        });
+
+        if (!$processed) {
+            $this->Flash->error('The withdrawal request was already processed or could not be updated.');
+
+            return $this->redirect(['action' => 'withdrawalRequests']);
+        }
+
+        $this->Flash->success(
+            $action === 'paid'
+                ? 'Withdrawal marked as paid. The wallet funds remain withdrawn.'
+                : 'Withdrawal rejected. The reserved funds were returned to the player.',
+        );
+
+        return $this->redirect(['action' => 'withdrawalRequests']);
     }
 
     /**

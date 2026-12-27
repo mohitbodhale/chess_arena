@@ -24,19 +24,55 @@ $this->assign('title', 'Arena rules');
     <div class="surface surface-pad mb-3">
         <h2 style="font-size:1.15rem;margin:0 0 .6rem;">Scoring</h2>
         <p class="muted" style="margin:0;">
-            A win is worth 3 points, a draw 1 point and a loss 0 points. Every game can add up
-            to 2 bonus points for the time you saved on the clock. The standings are sorted by
-            points, then by bonus points, then by the number of wins.
+            Swiss and round-robin league tournaments award 1 point for a win, 0.5 for a draw
+            and 0 for a loss. League ties use Sonneborn–Berger, then Buchholz; Swiss ties use
+            match time, time bonus, wins, rating and registration order. Older single-round
+            contests keep the scoring rules shown on their contest page.
+        </p>
+    </div>
+
+    <div class="surface surface-pad mb-3">
+        <h2 style="font-size:1.15rem;margin:0 0 .6rem;">Round-robin league and playoffs</h2>
+        <p class="muted" style="margin:0;">
+            Every entrant plays every other entrant once. Odd-sized fields receive a recorded
+            half-point bye. After the league, the top four advance to semifinals: first seed
+            plays fourth and second plays third. The semifinal winners play for the title,
+            while the semifinal losers play for third. Fields with fewer than four entrants
+            finish by league standings. Drawn playoff games continue through decisive tiebreaks.
+        </p>
+    </div>
+
+    <div class="surface surface-pad mb-3">
+        <h2 style="font-size:1.15rem;margin:0 0 .6rem;">Swiss rounds</h2>
+        <p class="muted" style="margin:0;">
+            The number of rounds is calculated from the registered field when the contest
+            starts: at least one round, using the ceiling of log₂ of the field.
+            Each round pairs players with similar scores and avoids repeat opponents where
+            possible. An odd-sized field gets a recorded 1-point bye, and the next round starts
+            automatically after every game in the current round is complete. The final
+            standings determine first, second, and third place; the top three share the prizes.
+        </p>
+    </div>
+
+    <div class="surface surface-pad mb-3">
+        <h2 style="font-size:1.15rem;margin:0 0 .6rem;">Elimination brackets</h2>
+        <p class="muted" style="margin:0;">
+            In single elimination, win to advance and a loss ends your run. The bracket size and
+            number of rounds are based on the players who actually enter. When the field is not
+            a power of two, the highest-rated seeds receive first-round byes. A drawn game is
+            replayed as a decisive tiebreak until one player advances. The semifinal losers play
+            a third-place playoff alongside the championship final. For a three-player field,
+            the first-round loser takes third. Prizes go to the champion, runner-up, and third
+            place.
         </p>
     </div>
 
     <div class="surface surface-pad mb-3">
         <h2 style="font-size:1.15rem;margin:0 0 .6rem;">The prize money</h2>
         <p class="muted" style="margin:0;">
-            The arena keeps a commission of 10% of every rupee that was collected at the seats.
-            The remaining 90% is the prize pool and it is shared by the players who took a
-            place, following the payout ladder of the contest. When fewer players take a place
-            than the ladder announces, the whole pool is shared by the players that are there.
+            The contest page shows the organizer's commission and payout split before you
+            enter. The remaining collected entry fees form the prize pool and are shared by the
+            top three finishers (or fewer when the tournament has fewer than three entrants).
         </p>
     </div>
 

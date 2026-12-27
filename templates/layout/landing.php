@@ -31,7 +31,10 @@ $title = $this->fetch('title') ?: 'Chess Arena';
             <span class="brand-mark">♞</span>
             Chess Arena
         </a>
-        <div class="landing-links">
+        <button class="landing-menu-toggle" type="button" aria-label="Toggle navigation" aria-controls="landing-menu" aria-expanded="false">
+            <i class="fa fa-bars" aria-hidden="true"></i>
+        </button>
+        <div class="landing-links" id="landing-menu">
             <a href="<?= $this->Url->build('/lobby') ?>">Tournaments</a>
             <a href="<?= $this->Url->build('/leaderboard') ?>">Leaderboard</a>
             <a href="<?= $this->Url->build('/pages/rules') ?>">Rules</a>
@@ -62,5 +65,36 @@ $title = $this->fetch('title') ?: 'Chess Arena';
 
 <?= $this->Html->script(['plugins/jquery.min.js']) ?>
 <?= $this->fetch('script') ?>
+<script>
+(function () {
+    var nav = document.querySelector('.landing-nav');
+    var toggle = nav ? nav.querySelector('.landing-menu-toggle') : null;
+    var menu = document.getElementById('landing-menu');
+
+    if (!toggle || !menu) {
+        return;
+    }
+
+    toggle.addEventListener('click', function () {
+        var open = menu.classList.toggle('is-open');
+        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        toggle.setAttribute('aria-label', open ? 'Close navigation' : 'Toggle navigation');
+    });
+
+    menu.addEventListener('click', function (event) {
+        if (event.target.closest('a')) {
+            menu.classList.remove('is-open');
+            toggle.setAttribute('aria-expanded', 'false');
+        }
+    });
+
+    window.addEventListener('resize', function () {
+        if (window.innerWidth > 860) {
+            menu.classList.remove('is-open');
+            toggle.setAttribute('aria-expanded', 'false');
+        }
+    });
+}());
+</script>
 </body>
 </html>

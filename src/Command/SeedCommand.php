@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Command;
 
+use App\Service\Tournament\MatchService;
 use App\Service\Tournament\SimulationService;
 use App\Service\Tournament\TournamentService;
 use App\Service\Tournament\WalletService;
@@ -11,6 +12,7 @@ use Cake\Console\Arguments;
 use Cake\Console\ConsoleIo;
 use Cake\Console\ConsoleOptionParser;
 use Cake\ORM\Locator\LocatorAwareTrait;
+use RuntimeException;
 
 /**
  * Fills the arena with a playable set of demo data.
@@ -101,7 +103,7 @@ class SeedCommand extends Command
             'max_slots' => 50,
             'platform_fee' => 10,
             'prize_breakdown' => $payouts->templateRows('top3'),
-            'rules' => "Win = 3 points, draw = 1 point, loss = 0 points.\nUp to 2 time bonus points per game.",
+            'rules' => "Swiss scoring: win = 1 point, draw = 0.5 points, loss = 0 points.\nTime bonus is a tie-break.",
             'start_time' => date('Y-m-d H:i:s', strtotime('-3 hours')),
         ], (int)$organizer->get('id'));
 
@@ -112,7 +114,7 @@ class SeedCommand extends Command
             'max_slots' => 30,
             'platform_fee' => 10,
             'prize_breakdown' => $payouts->templateRows('top5'),
-            'rules' => "Win = 3 points, draw = 1 point, loss = 0 points.",
+            'rules' => "Swiss scoring: win = 1 point, draw = 0.5 points, loss = 0 points.",
             'start_time' => date('Y-m-d H:i:s', strtotime('-2 hours')),
         ], (int)$organizer->get('id'));
 
@@ -134,7 +136,7 @@ class SeedCommand extends Command
             'max_slots' => 40,
             'platform_fee' => 10,
             'prize_breakdown' => $payouts->templateRows('top5'),
-            'rules' => "Win = 3 points, draw = 1 point, loss = 0 points. Open for entries.",
+            'rules' => "Swiss scoring: win = 1 point, draw = 0.5 points, loss = 0 points. Open for entries.",
             'start_time' => date('Y-m-d H:i:s', strtotime('+2 days')),
         ], (int)$organizer->get('id'));
 
@@ -153,19 +155,32 @@ class SeedCommand extends Command
 
         $io->out('<info>Seats sold</info>: 20');
 
-        $matches = new \App\Service\Tournament\MatchService();
+        $matchService = new MatchService();
+        $matchesTable = $this->getTableLocator()->get('Matches');
 
         // Every finished contest pays 90% of the collected fees to the winners
         // and leaves the commission with the arena.
         foreach ([$blitz, $rapid, $bullet] as $contest) {
-            $matches->start($contest);
-            $games = $this->getTableLocator()->get('Matches')
-                ->find()
-                ->where(['Matches.tournament_id' => $contest->get('id')])
-                ->all()
-                ->toList();
-            foreach ($games as $game) {
-                $simulation->simulate($game, null, 40);
+            $matchService->start($contest);
+            $progress = $matchService->roundProgress($contest);
+            while (!$progress['can_settle']) {
+                $games = $matchesTable->find()
+                    ->where([
+                        'Matches.tournament_id' => $contest->get('id'),
+                        'Matches.status' => 'Live',
+                    ])
+                    ->all()
+                    ->toList();
+                if ($games === []) {
+                    throw new RuntimeException(sprintf(
+                        'Tournament "%s" cannot advance to its next Swiss round.',
+                        $contest->get('title'),
+                    ));
+                }
+                foreach ($games as $game) {
+                    $simulation->simulate($game, null, 40);
+                }
+                $progress = $matchService->roundProgress($contest);
             }
 
             $settlement = $tournaments->settle($contest, (int)$admin->get('id'));

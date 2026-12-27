@@ -15,7 +15,6 @@ use Cake\Validation\Validator;
  * @property \App\Model\Table\MatchesTable&\Cake\ORM\Association\HasMany $Matches
  * @property \App\Model\Table\TournamentRegistrationsTable&\Cake\ORM\Association\HasMany $TournamentRegistrations
  * @property \App\Model\Table\UsersTable&\Cake\ORM\Association\BelongsTo $Organizer
- *
  * @method \App\Model\Entity\Tournament newEmptyEntity()
  * @method \App\Model\Entity\Tournament newEntity(array $data, array $options = [])
  * @method array<\App\Model\Entity\Tournament> newEntities(array $data, array $options = [])
@@ -153,6 +152,17 @@ class TournamentsTable extends Table
             ->scalar('status')
             ->inList('status', ['Upcoming', 'Live', 'Completed'])
             ->notEmptyString('status');
+
+        $validator
+            ->scalar('tournament_format')
+            ->inList('tournament_format', ['swiss', 'elimination', 'league_playoffs', 'single_round'])
+            ->notEmptyString('tournament_format');
+
+        $validator
+            ->integer('total_rounds')
+            ->greaterThanOrEqual('total_rounds', 1)
+            ->lessThanOrEqual('total_rounds', 100001)
+            ->notEmptyString('total_rounds');
 
         $validator
             ->integer('organizer_id')

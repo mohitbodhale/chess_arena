@@ -16,11 +16,31 @@ $whiteName = (string)($match->get('white_player')['username'] ?? 'White');
 $blackName = (string)($match->get('black_player')['username'] ?? 'Black');
 $matchId = (int)$match->get('id');
 $isOver = ($state['status'] ?? 'Live') !== 'Live';
+$tournament = $match->get('tournament');
+$tournamentFormat = (string)($tournament['tournament_format'] ?? '');
+$isLeaguePlayoffs = $tournamentFormat === 'league_playoffs';
+$leagueRounds = (int)($tournament['total_rounds'] ?? 0) - ((int)($tournament['filled_slots'] ?? 0) >= 4 ? 2 : 0);
+$isLeagueStage = $isLeaguePlayoffs && (int)$match->get('round_number') <= $leagueRounds;
+$isKnockout = $tournamentFormat === 'elimination' || ($isLeaguePlayoffs && !$isLeagueStage);
+$isChessScoring = $tournamentFormat === 'swiss' || $isLeagueStage;
 ?>
 <div class="shell" style="padding-top:1.8rem;padding-bottom:2.5rem;">
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-3">
         <div>
-            <span class="eyebrow">Live match #<?= $matchId ?></span>
+            <span class="eyebrow">
+                <?= $tournamentFormat === 'elimination'
+                    ? 'Elimination'
+                    : ($isLeaguePlayoffs ? ($isLeagueStage ? 'League' : 'League playoff') : 'Live match') ?>
+                #<?= $matchId ?>
+                <?php if ((bool)$match->get('is_third_place')) : ?>
+                    · Third-place playoff
+                <?php elseif ($isKnockout && (int)$match->get('round_number') === (int)($tournament['total_rounds'] ?? 0)) : ?>
+                    · Championship final
+                <?php elseif ($isLeaguePlayoffs && $isKnockout) : ?>
+                    · Semifinal
+                <?php endif; ?>
+                <?= (bool)$match->get('is_tiebreak') ? ' · Tiebreak' : '' ?>
+            </span>
             <h1 style="font-size:1.5rem;margin:.3rem 0 0;">
                 <?= h((string)($match->get('tournament')['title'] ?? 'Tournament')) ?>
             </h1>
@@ -103,6 +123,31 @@ $isOver = ($state['status'] ?? 'Live') !== 'Live';
 
             <div class="surface surface-pad mt-3">
                 <h3 style="margin:0 0 .8rem;font-size:1.05rem;">Scoring</h3>
+                <?php if ($isKnockout) : ?>
+                    <p class="tiny muted" style="margin:0;">
+                        Win to advance. A draw starts another decisive tiebreak game; a first-round bye
+                        advances its player automatically.
+                    </p>
+                <?php elseif ($isChessScoring) : ?>
+                    <table class="scoring-table" style="font-size:.85rem;">
+                        <tr>
+                            <td>Win</td>
+                            <td><strong>+1</strong></td>
+                        </tr>
+                        <tr>
+                            <td>Draw</td>
+                            <td><strong>+0.5</strong></td>
+                        </tr>
+                        <tr>
+                            <td>Loss</td>
+                            <td><strong>0</strong></td>
+                        </tr>
+                        <tr>
+                            <td>Time bonus</td>
+                            <td>tie-break only</td>
+                        </tr>
+                    </table>
+                <?php else : ?>
                 <table class="scoring-table" style="font-size:.85rem;">
                     <tr>
                         <td>Win</td>
@@ -125,6 +170,7 @@ $isOver = ($state['status'] ?? 'Live') !== 'Live';
                     Every second left on the clock when the game ends is converted into bonus
                     points, no matter the result.
                 </p>
+                <?php endif; ?>
             </div>
         </div>
     </div>

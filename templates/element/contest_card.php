@@ -13,6 +13,12 @@ $category = strtolower((string)$contest->get('category'));
 $status = (string)$contest->get('status');
 $percent = (int)$contest->get('slots_filled_percent');
 $rows = $contest->get('prize_rows');
+$actionLabel = 'View contest';
+if ($status === 'Live') {
+    $actionLabel = 'View matches';
+} elseif ($status === 'Completed') {
+    $actionLabel = 'View results';
+}
 ?>
 <article class="contest-card <?= $isRegistered ? 'is-joined' : '' ?>"
          data-contest
@@ -84,7 +90,7 @@ $rows = $contest->get('prize_rows');
             <?php else : ?>
                 <a class="btn-arena"
                    href="<?= $this->Url->build(['controller' => 'Tournaments', 'action' => 'view', $contest->get('id')]) ?>">
-                    <?= $status === 'Live' ? 'Watch' : ($status === 'Completed' ? 'Results' : 'Enter') ?>
+                    <?= h($actionLabel) ?>
                 </a>
             <?php endif; ?>
         </div>

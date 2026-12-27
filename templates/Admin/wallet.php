@@ -6,6 +6,8 @@
  * @var \Cake\Datasource\Paging\PaginatedInterface $entries
  * @var array<\App\Model\Entity\User> $players
  * @var array<int, string> $types
+ * @var int $pendingDepositCount
+ * @var int $pendingWithdrawalCount
  */
 
 $this->assign('title', 'Wallet auditor');
@@ -24,6 +26,19 @@ foreach ($players as $player) {
 </div>
 
 <div class="container-fluid">
+    <div class="d-flex flex-wrap mb-3" style="gap:.6rem;">
+        <a class="btn-arena is-ghost" href="<?= $this->Url->build(['controller' => 'Admin', 'action' => 'depositRequests']) ?>">
+            <i class="fa fa-arrow-down"></i>
+            Deposit requests
+            <span class="pill is-open ml-1"><?= (int)$pendingDepositCount ?> pending</span>
+        </a>
+        <a class="btn-arena is-ghost" href="<?= $this->Url->build(['controller' => 'Admin', 'action' => 'withdrawalRequests']) ?>">
+            <i class="fa fa-arrow-up"></i>
+            Withdrawal requests
+            <span class="pill is-open ml-1"><?= (int)$pendingWithdrawalCount ?> pending</span>
+        </a>
+    </div>
+
     <div class="row">
         <div class="col-lg-4">
             <div class="card">

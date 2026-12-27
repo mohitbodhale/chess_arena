@@ -168,6 +168,24 @@ class MatchesTable extends Table
             ->allowEmptyString('round_number');
 
         $validator
+            ->integer('bracket_position')
+            ->greaterThanOrEqual('bracket_position', 1)
+            ->allowEmptyString('bracket_position');
+
+        $validator
+            ->boolean('is_tiebreak')
+            ->allowEmptyString('is_tiebreak');
+
+        $validator
+            ->boolean('is_third_place')
+            ->allowEmptyString('is_third_place');
+
+        $validator
+            ->integer('tiebreak_for_match_id')
+            ->greaterThanOrEqual('tiebreak_for_match_id', 1)
+            ->allowEmptyString('tiebreak_for_match_id');
+
+        $validator
             ->dateTime('started_at')
             ->allowEmptyDateTime('started_at');
 

@@ -5,6 +5,7 @@ namespace App\Model\Entity;
 
 use App\Service\Chess\ChessEngine;
 use Cake\ORM\Entity;
+use DateTimeInterface;
 
 /**
  * Arena Match Entity
@@ -23,8 +24,12 @@ use Cake\ORM\Entity;
  * @property int $black_time_ms
  * @property int $increment_ms
  * @property int $round_number
- * @property \Cake\I18n\DateTime|null $started_at
- * @property \Cake\I18n\DateTime|null $ended_at
+ * @property int|null $bracket_position
+ * @property bool $is_tiebreak
+ * @property bool $is_third_place
+ * @property int|null $tiebreak_for_match_id
+ * @property \Cake\I18n\DateTime|string|null $started_at
+ * @property \Cake\I18n\DateTime|string|null $ended_at
  * @property \Cake\I18n\DateTime $created_at
  *
  * @property \App\Model\Entity\Tournament $tournament
@@ -56,6 +61,10 @@ class ArenaMatch extends Entity
         'black_time_ms' => true,
         'increment_ms' => true,
         'round_number' => true,
+        'bracket_position' => true,
+        'is_tiebreak' => true,
+        'is_third_place' => true,
+        'tiebreak_for_match_id' => true,
         'started_at' => true,
         'ended_at' => true,
         'created_at' => true,
@@ -176,14 +185,34 @@ class ArenaMatch extends Entity
      */
     public function durationSeconds(): ?int
     {
-        $started = $this->get('started_at');
-        $ended = $this->get('ended_at');
+        $started = $this->timestamp($this->get('started_at'));
+        $ended = $this->timestamp($this->get('ended_at'));
 
         if ($started === null || $ended === null) {
             return null;
         }
 
-        return (int)$ended->getTimestamp() - (int)$started->getTimestamp();
+        return $ended - $started;
+    }
+
+    /**
+     * Convert an ORM date value or a freshly assigned SQL date string to a timestamp.
+     *
+     * @param mixed $value Date value.
+     * @return int|null
+     */
+    protected function timestamp(mixed $value): ?int
+    {
+        if ($value instanceof DateTimeInterface) {
+            return $value->getTimestamp();
+        }
+        if (is_string($value) && $value !== '') {
+            $timestamp = strtotime($value);
+
+            return $timestamp === false ? null : $timestamp;
+        }
+
+        return null;
     }
 
     /**

@@ -7,6 +7,7 @@
  * @var int $openCount
  * @var int $playerCount
  * @var float $prizePool
+ * @var bool $signupBonusEnabled
  * @var array<\App\Model\Entity\Tournament> $featured
  * @var array<\App\Model\Entity\TournamentRegistration> $topPlayers
  * @var \App\Model\Entity\User|null $currentUser
@@ -24,8 +25,8 @@ $this->assign('title', 'Competitive chess with real prize pools');
             <h1>Buy a seat.<br><span class="accent">Win the pool.</span></h1>
             <p class="hero-lead">
                 Chess Arena turns every match into a contest. Pick a format, pay the entry fee,
-                and the prize pool is split by how you score — wins, draws and the time you
-                leave on the clock.
+                and compete in a round-robin league with playoffs, Swiss rounds, or a
+                single-elimination bracket for your share of the prize pool.
             </p>
             <div class="hero-actions">
                 <a class="btn-arena" href="<?= $this->Url->build('/lobby') ?>">
@@ -90,7 +91,7 @@ $this->assign('title', 'Competitive chess with real prize pools');
             </div>
             <div class="hero-board-tag">
                 <span class="dot-pulse" style="color: var(--accent);"></span>
-                <span><b>Blitz · 3+0</b> · 128 players in the arena</span>
+                <span><b>Chess Arena</b> · <?= number_format($playerCount) ?> player<?= $playerCount === 1 ? '' : 's' ?></span>
             </div>
         </div>
     </div>
@@ -116,7 +117,7 @@ $this->assign('title', 'Competitive chess with real prize pools');
                     <ul>
                         <li><?= $meta['base'] ?> seconds on the clock</li>
                         <li><?= $meta['increment'] > 0 ? $meta['increment'] . ' second increment per move' : 'No increment — every second counts' ?></li>
-                        <li>Bonus points for the time you save</li>
+                        <li>Time bonus helps break tied scores</li>
                     </ul>
                 </article>
             <?php endforeach; ?>
@@ -136,16 +137,15 @@ $this->assign('title', 'Competitive chess with real prize pools');
                 <div class="icon"><i class="fa fa-indian-rupee-sign"></i></div>
                 <h4>Entry fee → prize pool</h4>
                 <p>
-                    Every seat you buy adds to the pool. The bigger the lobby, the bigger the
-                    payout — and the ladder that splits it is shown before you pay.
+                    Every seat you buy adds to the pool. The bigger the lobby,                     payout. When at least three players enter, the top three finishers share the pool.
                 </p>
             </article>
             <article class="mechanic">
                 <div class="icon"><i class="fa fa-satellite-dish"></i></div>
                 <h4>Live leaderboard</h4>
                 <p>
-                    Standings update the moment a game ends. Points, time bonus and rating
-                    decide the order, so a fast win always beats a slow one.
+                    Standings update after every game. League ties use chess Sonneborn–Berger
+                    and Buchholz scores; tournaments award up to three places.
                 </p>
             </article>
             <article class="mechanic">
@@ -158,10 +158,11 @@ $this->assign('title', 'Competitive chess with real prize pools');
             </article>
             <article class="mechanic">
                 <div class="icon"><i class="fa fa-stopwatch"></i></div>
-                <h4>Time bonus</h4>
+                <h4>League, Swiss, or elimination</h4>
                 <p>
-                    Leftover seconds are converted into bonus points. Slow chess still pays —
-                    you just need to hold on to the clock.
+                    Choose an all-play-all league followed by seeded top-four playoffs, score-based
+                    Swiss pairings, or a knockout bracket. Odd fields receive byes, and drawn
+                    playoff games get a decisive tiebreak.
                 </p>
             </article>
         </div>
@@ -173,40 +174,35 @@ $this->assign('title', 'Competitive chess with real prize pools');
         <div class="grid" style="display:grid;grid-template-columns:1.1fr .9fr;gap:2rem;align-items:start;">
             <div class="surface surface-pad">
                 <span class="eyebrow">Scoring</span>
-                <h3 style="margin-top:.6rem;font-size:1.4rem;">Fantasy points, not just results.</h3>
+                <h3 style="margin-top:.6rem;font-size:1.4rem;">Standard chess scoring.</h3>
                 <table class="scoring-table" style="margin-top:1rem;">
                     <thead>
                     <tr>
                         <th>Outcome</th>
-                        <th>Base points</th>
-                        <th>Time bonus</th>
-                        <th>Maximum</th>
+                        <th>Points</th>
+                        <th>Tie-break</th>
                     </tr>
                     </thead>
                     <tbody>
                     <tr>
                         <td>Win</td>
-                        <td><strong>+3</strong></td>
-                        <td>up to +2</td>
-                        <td><strong>+5</strong></td>
+                        <td><strong>+1</strong></td>
+                        <td>Time bonus</td>
                     </tr>
                     <tr>
                         <td>Draw</td>
-                        <td><strong>+1</strong></td>
-                        <td>up to +2</td>
-                        <td><strong>+3</strong></td>
+                        <td><strong>+0.5</strong></td>
+                        <td>Time bonus</td>
                     </tr>
                     <tr>
                         <td>Loss</td>
                         <td><strong>0</strong></td>
-                        <td>up to +2</td>
-                        <td><strong>+2</strong></td>
+                        <td>Time bonus</td>
                     </tr>
                     </tbody>
                 </table>
                 <p class="muted tiny" style="margin-top:1rem;">
-                    Ties are broken by time bonus, then by wins, then by rating — exactly like a
-                    fantasy cricket scorecard.
+                    Ties are broken by match time, time bonus, wins, rating and registration order.
                 </p>
             </div>
 
@@ -237,8 +233,8 @@ $this->assign('title', 'Competitive chess with real prize pools');
     <div class="shell">
         <div class="section-head">
             <span class="eyebrow">Open contests</span>
-            <h2>Seats are filling up right now.</h2>
-            <p>Every card shows the entry fee, the prize ladder and how many seats are left.</p>
+            <h2>Find your next contest.</h2>
+            <p>Open tournaments appear here with their entry fees, prize ladders, and available seats.</p>
         </div>
 
         <?php if ($featured === []) : ?>
@@ -300,8 +296,8 @@ $this->assign('title', 'Competitive chess with real prize pools');
             <span class="eyebrow" style="justify-content:center;">Ready when you are</span>
             <h2 style="margin-top:.8rem;">Your first seat is one click away.</h2>
             <p>
-                Create a free account, get a ₹1,000 bonus in your wallet and enter the next
-                Blitz contest before the lobby fills up.
+                Create a free account<?= $signupBonusEnabled ? ', get a ₹1,000 bonus in your wallet' : '' ?>
+                and enter the next Blitz contest before the lobby fills up.
             </p>
             <div style="display:flex;gap:.8rem;justify-content:center;flex-wrap:wrap;">
                 <a class="btn-arena" href="<?= $this->Url->build('/users/register') ?>">Create free account</a>

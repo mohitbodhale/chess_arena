@@ -4,6 +4,7 @@
  *
  * @var \App\View\AppView $this
  * @var \App\Model\Entity\User $user
+ * @var bool $signupBonusEnabled
  */
 
 $this->assign('title', 'Create account');
@@ -15,7 +16,11 @@ $this->assign('title', 'Create account');
             Chess Arena
         </a>
         <h1>Create your seat</h1>
-        <p class="lead">New accounts start with a ₹1,000 bonus in the wallet.</p>
+        <p class="lead">
+            <?= $signupBonusEnabled
+                ? 'New accounts receive a ₹1,000 bonus in the wallet.'
+                : 'Create an account to join Chess Arena and enter tournaments.' ?>
+        </p>
 
         <?= $this->Form->create($user, ['class' => 'needs-validation', 'novalidate' => true]) ?>
         <div class="field">

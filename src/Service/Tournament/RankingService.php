@@ -8,15 +8,9 @@ use App\Model\Entity\TournamentRegistration;
 /**
  * The scoring engine behind the live leaderboards.
  *
- * Fantasy style scoring is used so that a player is rewarded for how fast he
- * wins, not only for winning:
- *
- * - Win  = +3 points plus the time bonus
- * - Draw = +1 point plus the time bonus
- * - Loss = +0 points plus the time bonus
- *
- * The time bonus is a share of the clock that was left when the game ended,
- * capped at two points, so it scales with the format of the contest.
+ * Swiss and round-robin league contests use standard chess scoring; legacy
+ * contests retain their original fantasy-style points. League events use
+ * Sonneborn-Berger and Buchholz before the remaining tie-breaks.
  */
 class RankingService
 {
@@ -124,25 +118,138 @@ class RankingService
     ): void {
         $points = $this->pointsForGame($result, $whiteMillis, $blackMillis, $baseMillis);
 
-        $this->applyTo($white, $points['white'], $result === 'White_Win' ? 'win' : ($result === 'Draw' ? 'draw' : 'loss'));
-        $this->applyTo($black, $points['black'], $result === 'Black_Win' ? 'win' : ($result === 'Draw' ? 'draw' : 'loss'));
+        $this->applyTo(
+            $white,
+            $points['white'],
+            $result === 'White_Win' ? 'win' : ($result === 'Draw' ? 'draw' : 'loss'),
+        );
+        $this->applyTo(
+            $black,
+            $points['black'],
+            $result === 'Black_Win' ? 'win' : ($result === 'Draw' ? 'draw' : 'loss'),
+        );
+    }
+
+    /**
+     * Award standard chess points for a Swiss game.
+     *
+     * Time bonus remains a tie-break only and is not added to Swiss points.
+     *
+     * @param \App\Model\Entity\TournamentRegistration $white The white player.
+     * @param \App\Model\Entity\TournamentRegistration $black The black player.
+     * @param string $result The game result.
+     * @param int $whiteMillis Milliseconds remaining for white.
+     * @param int $blackMillis Milliseconds remaining for black.
+     * @param int $baseMillis The starting clock in milliseconds.
+     * @return void
+     */
+    public function awardSwiss(
+        TournamentRegistration $white,
+        TournamentRegistration $black,
+        string $result,
+        int $whiteMillis,
+        int $blackMillis,
+        int $baseMillis,
+    ): void {
+        $whiteBonus = $this->timeBonus($whiteMillis, $baseMillis);
+        $blackBonus = $this->timeBonus($blackMillis, $baseMillis);
+
+        $this->applySwissResult(
+            $white,
+            $result === 'White_Win' ? 1.0 : ($result === 'Draw' ? 0.5 : 0.0),
+            $whiteBonus,
+            $result === 'White_Win' ? 'win' : ($result === 'Draw' ? 'draw' : 'loss'),
+        );
+        $this->applySwissResult(
+            $black,
+            $result === 'Black_Win' ? 1.0 : ($result === 'Draw' ? 0.5 : 0.0),
+            $blackBonus,
+            $result === 'Black_Win' ? 'win' : ($result === 'Draw' ? 'draw' : 'loss'),
+        );
+    }
+
+    /**
+     * Record a decisive elimination result without awarding points for draws.
+     *
+     * @param \App\Model\Entity\TournamentRegistration $white The white player.
+     * @param \App\Model\Entity\TournamentRegistration $black The black player.
+     * @param string $result The decisive result.
+     * @return void
+     */
+    public function awardElimination(
+        TournamentRegistration $white,
+        TournamentRegistration $black,
+        string $result,
+    ): void {
+        if ($result === 'White_Win') {
+            $this->applyEliminationResult($white, true);
+            $this->applyEliminationResult($black, false);
+        } elseif ($result === 'Black_Win') {
+            $this->applyEliminationResult($black, true);
+            $this->applyEliminationResult($white, false);
+        }
+    }
+
+    /**
+     * Advance a player who received an elimination bye.
+     *
+     * @param \App\Model\Entity\TournamentRegistration $registration The advancing player.
+     * @return void
+     */
+    public function awardEliminationBye(TournamentRegistration $registration): void
+    {
+        $this->applyEliminationResult($registration, true);
     }
 
     /**
      * Sort the registrations of a contest and stamp the rank on each of them.
      *
-     * The order is points, then time bonus, then wins, then rating, then the
-     * registration id so that the order is always stable.
+     * Points and format-specific tie-breaks decide first; remaining ties use
+     * match duration, time bonus, wins, rating and registration id.
      *
      * @param array<int, \App\Model\Entity\TournamentRegistration> $registrations The registrations.
      * @return array<int, \App\Model\Entity\TournamentRegistration> Ranked registrations keyed by rank.
      */
-    public function rank(array $registrations, array $durations = []): array
-    {
-        usort($registrations, function (TournamentRegistration $a, TournamentRegistration $b) use ($durations): int {
+    public function rank(
+        array $registrations,
+        array $durations = [],
+        array $placements = [],
+        array $tieBreakScores = [],
+    ): array {
+        usort($registrations, function (
+            TournamentRegistration $a,
+            TournamentRegistration $b,
+        ) use (
+            $durations,
+            $placements,
+            $tieBreakScores,
+        ): int {
+            $placementA = $placements[(int)$a->get('user_id')] ?? null;
+            $placementB = $placements[(int)$b->get('user_id')] ?? null;
+            if ($placementA !== $placementB) {
+                if ($placementA === null) {
+                    return 1;
+                }
+                if ($placementB === null) {
+                    return -1;
+                }
+
+                return $placementA <=> $placementB;
+            }
+
             $byPoints = $b->points() <=> $a->points();
             if ($byPoints !== 0) {
                 return $byPoints;
+            }
+
+            $userIdA = (int)$a->get('user_id');
+            $userIdB = (int)$b->get('user_id');
+            foreach (['sonneborn_berger', 'buchholz'] as $tieBreak) {
+                $byTieBreak = ($tieBreakScores[$userIdB][$tieBreak] ?? 0.0)
+                    <=> ($tieBreakScores[$userIdA][$tieBreak] ?? 0.0);
+                if ($byTieBreak !== 0) {
+                    return $byTieBreak;
+                }
             }
 
             // Faster completion ranks higher.
@@ -213,23 +320,39 @@ class RankingService
     /**
      * Explain why player A is ranked above player B.
      *
-     * Returns a short human readable phrase with the actual values, like
-     * "Time 3:12 vs 4:05" or "Rating 1900 vs 1800", so an administrator
-     * can see exactly what separated two tied players. Returns null when the
-     * order is decided by points (not a tie). Returns 'Registration order'
-     * when every sporting criterion is identical.
+     * Returns a short human-readable phrase with the actual values, such as
+     * "Sonneborn-Berger 3.0 vs 2.5" or "Time 3:12 vs 4:05". Returns null when
+     * points decide the order and 'Registration order' for a complete tie.
      *
      * @param \App\Model\Entity\TournamentRegistration $a The higher ranked player.
      * @param \App\Model\Entity\TournamentRegistration $b The lower ranked player.
      * @param array<int, float> $durations Match duration in seconds keyed by registration id.
      * @return string|null
      */
-    public function tieBreakBasis(TournamentRegistration $a, TournamentRegistration $b, array $durations = []): ?string
-    {
+    public function tieBreakBasis(
+        TournamentRegistration $a,
+        TournamentRegistration $b,
+        array $durations = [],
+        array $tieBreakScores = [],
+    ): ?string {
         $pointsA = $a->points();
         $pointsB = $b->points();
         if ($pointsA !== $pointsB) {
             return null;
+        }
+
+        $userIdA = (int)$a->get('user_id');
+        $userIdB = (int)$b->get('user_id');
+        $tieBreakLabels = [
+            'sonneborn_berger' => 'Sonneborn–Berger',
+            'buchholz' => 'Buchholz',
+        ];
+        foreach ($tieBreakLabels as $field => $label) {
+            $scoreA = (float)($tieBreakScores[$userIdA][$field] ?? 0.0);
+            $scoreB = (float)($tieBreakScores[$userIdB][$field] ?? 0.0);
+            if ($scoreA !== $scoreB) {
+                return sprintf('%s %.1f vs %.1f', $label, $scoreA, $scoreB);
+            }
         }
 
         $timeA = $durations[(int)$a->get('id')] ?? null;
@@ -278,5 +401,50 @@ class RankingService
         $registration->set($field, (int)$registration->get($field) + 1);
         $registration->set('score', round($registration->points() + $points['total'], 1));
         $registration->set('time_bonus', round($registration->bonus() + $points['bonus'], 1));
+    }
+
+    /**
+     * Add a Swiss score and its separate time-bonus tie-break.
+     *
+     * @param \App\Model\Entity\TournamentRegistration $registration Player registration.
+     * @param float $score Standard Swiss score.
+     * @param float $bonus Time-bonus tie-break points.
+     * @param string $outcome Game outcome.
+     * @return void
+     */
+    protected function applySwissResult(
+        TournamentRegistration $registration,
+        float $score,
+        float $bonus,
+        string $outcome,
+    ): void {
+        $field = match ($outcome) {
+            'win' => 'wins',
+            'draw' => 'draws',
+            default => 'losses',
+        };
+
+        $registration->set($field, (int)$registration->get($field) + 1);
+        $registration->set('score', round($registration->points() + $score, 1));
+        $registration->set('time_bonus', round($registration->bonus() + $bonus, 1));
+    }
+
+    /**
+     * Count one bracket advancement as a win and one point.
+     *
+     * @param \App\Model\Entity\TournamentRegistration $registration The player.
+     * @param bool $won Whether the player advanced.
+     * @return void
+     */
+    protected function applyEliminationResult(TournamentRegistration $registration, bool $won): void
+    {
+        if ($won) {
+            $registration->set('wins', (int)$registration->get('wins') + 1);
+            $registration->set('score', round($registration->points() + 1.0, 1));
+
+            return;
+        }
+
+        $registration->set('losses', (int)$registration->get('losses') + 1);
     }
 }

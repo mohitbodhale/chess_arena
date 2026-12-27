@@ -5,6 +5,7 @@ namespace App\Controller;
 
 use App\Model\Entity\Tournament;
 use App\Rbac\Permission;
+use App\Service\Tournament\MatchService;
 use App\Service\Tournament\PayoutService;
 use App\Service\Tournament\TournamentService;
 
@@ -167,6 +168,26 @@ class TournamentsController extends AppController
 
         $registrations = $this->tournamentService->registrations((int)$tournament->get('id'));
         $standings = $this->tournamentService->standings((int)$tournament->get('id'));
+        $roundProgress = (new MatchService())->roundProgress($tournament);
+        $roundTree = (new MatchService())->roundTree($tournament);
+        $roundByes = $this->getTableLocator()->get('TournamentByes')->find()
+            ->where(['TournamentByes.tournament_id' => $tournament->get('id')])
+            ->contain(['Users'])
+            ->orderBy(['TournamentByes.round_number' => 'ASC'])
+            ->all()
+            ->toList();
+        $matches = $this->getTableLocator()->get('Matches')->find()
+            ->contain(['WhitePlayers', 'BlackPlayers'])
+            ->where(['Matches.tournament_id' => $tournament->get('id')])
+            ->orderBy(['Matches.round_number' => 'ASC', 'Matches.id' => 'ASC'])
+            ->all()
+            ->toList();
+        $matchViewIds = [];
+        foreach ($matches as $match) {
+            if ($this->Authorization->can($match, 'view')) {
+                $matchViewIds[(int)$match->get('id')] = true;
+            }
+        }
 
         $userId = $this->currentUserId();
         $isRegistered = false;
@@ -210,6 +231,11 @@ class TournamentsController extends AppController
             'tournament' => $tournament,
             'registrations' => $registrations,
             'standings' => $standings,
+            'roundProgress' => $roundProgress,
+            'roundTree' => $roundTree,
+            'roundByes' => $roundByes,
+            'matches' => $matches,
+            'matchViewIds' => $matchViewIds,
             'tieBreakBasis' => $tieBreakBasis,
             'matchDurations' => $matchDurations,
             'prizeRows' => $this->payoutService->rows($tournament),
