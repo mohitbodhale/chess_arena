@@ -2938,6 +2938,84 @@ body.admin-body {
     color: var(--info);
 }
 
+/* --------------------------------------------------------------------------
+   Player profile
+   -------------------------------------------------------------------------- */
+
+.profile-page {
+    padding-top: 2rem;
+    padding-bottom: 3rem;
+}
+
+.profile-page__heading {
+    margin-bottom: 1.5rem;
+}
+
+.profile-page__heading h1 {
+    margin: 0.35rem 0 0.2rem;
+    font-size: 2rem;
+}
+
+.profile-page__heading p {
+    margin: 0;
+}
+
+.profile-avatar {
+    display: grid;
+    width: 116px;
+    height: 116px;
+    margin: 0 auto 1rem;
+    place-items: center;
+    overflow: hidden;
+    border: 2px solid var(--accent-line);
+    border-radius: 28px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 2.4rem;
+    font-weight: 700;
+}
+
+.profile-avatar__image {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.profile-card__name {
+    margin-bottom: 0.2rem;
+    font-size: 1.45rem;
+}
+
+.profile-rating {
+    margin-top: 1rem;
+}
+
+.profile-rating__value {
+    color: var(--accent);
+    font-family: var(--display);
+    font-size: 2rem;
+    font-weight: 700;
+}
+
+.profile-section-title {
+    margin: 0.25rem 0 1rem;
+    font-size: 1.35rem;
+}
+
+.profile-stat {
+    padding: 1rem 0.5rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elev-2);
+}
+
+.profile-stat__value {
+    display: block;
+    color: var(--accent);
+    font-family: var(--display);
+    font-size: 1.5rem;
+}
+
 .message.is-hidden,
 .message.hidden {
     opacity: 0;

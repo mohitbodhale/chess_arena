@@ -108,6 +108,17 @@ $title = $this->fetch('title') ?: 'Chess Arena';
                             <p>Leaderboard</p>
                         </a>
                     </li>
+                    <?php if ($currentUser !== null && $currentRole !== 'Admin') : ?>
+                        <li class="nav-item">
+                            <a href="<?= $this->Url->build([
+                                'controller' => 'Users',
+                                'action' => 'profile',
+                            ]) ?>" class="nav-link">
+                                <i class="nav-icon fa fa-user"></i>
+                                <p>My profile</p>
+                            </a>
+                        </li>
+                    <?php endif; ?>
 
                     <?php if ($currentRole === 'Admin') : ?>
                         <li class="nav-header">Admin</li>
@@ -144,6 +155,15 @@ $title = $this->fetch('title') ?: 'Chess Arena';
                             </ul>
                         </li>
                         <li class="nav-header">Settings</li>
+                        <li class="nav-item">
+                            <a href="<?= $this->Url->build([
+                                'controller' => 'Users',
+                                'action' => 'profile',
+                            ]) ?>" class="nav-link">
+                                <i class="nav-icon fa fa-user"></i>
+                                <p>My profile</p>
+                            </a>
+                        </li>
                         <li class="nav-item">
                             <a href="<?= $this->Url->build('/admin/payment-settings') ?>" class="nav-link">
                                 <i class="nav-icon fa fa-qrcode"></i>

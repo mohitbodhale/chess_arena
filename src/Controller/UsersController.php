@@ -215,22 +215,14 @@ class UsersController extends AppController
             }
 
             $storedPicturePath = null;
-            if ($user->getErrors() === [] && $picture['contents'] !== null) {
-                $uploadDirectory = WWW_ROOT . 'uploads' . DIRECTORY_SEPARATOR . 'profile-pictures';
-                if (!is_dir($uploadDirectory) && !mkdir($uploadDirectory, 0755, true) && !is_dir($uploadDirectory)) {
-                    throw new RuntimeException('The profile-picture upload directory could not be created.');
-                }
-
-                $filename = bin2hex(random_bytes(16)) . '.' . $picture['extension'];
-                $storedPicturePath = $uploadDirectory . DIRECTORY_SEPARATOR . $filename;
-                $written = file_put_contents($storedPicturePath, $picture['contents'], LOCK_EX);
-                if ($written !== strlen($picture['contents'])) {
-                    if (is_file($storedPicturePath)) {
-                        unlink($storedPicturePath);
-                    }
-                    throw new RuntimeException('The profile picture could not be stored.');
-                }
-                $user->set('profile_picture', $filename);
+            if (
+                $user->getErrors() === []
+                && $picture['contents'] !== null
+                && $picture['extension'] !== null
+            ) {
+                $storedPicture = $this->storeProfilePicture($picture['contents'], $picture['extension']);
+                $storedPicturePath = $storedPicture['path'];
+                $user->set('profile_picture', $storedPicture['filename']);
             }
 
             if ($users->save($user)) {
@@ -307,6 +299,33 @@ class UsersController extends AppController
     }
 
     /**
+     * Store a validated profile picture using a server-generated filename.
+     *
+     * @param string $contents Image contents.
+     * @param string $extension Validated image extension.
+     * @return array{filename: string, path: string}
+     */
+    protected function storeProfilePicture(string $contents, string $extension): array
+    {
+        $uploadDirectory = WWW_ROOT . 'uploads' . DIRECTORY_SEPARATOR . 'profile-pictures';
+        if (!is_dir($uploadDirectory) && !mkdir($uploadDirectory, 0755, true) && !is_dir($uploadDirectory)) {
+            throw new RuntimeException('The profile-picture upload directory could not be created.');
+        }
+
+        $filename = bin2hex(random_bytes(16)) . '.' . $extension;
+        $path = $uploadDirectory . DIRECTORY_SEPARATOR . $filename;
+        $written = file_put_contents($path, $contents, LOCK_EX);
+        if ($written !== strlen($contents)) {
+            if (is_file($path)) {
+                unlink($path);
+            }
+            throw new RuntimeException('The profile picture could not be stored.');
+        }
+
+        return ['filename' => $filename, 'path' => $path];
+    }
+
+    /**
      * Check whether a username and/or email is still available.
      *
      * Used by the registration form for real-time availability feedback. The
@@ -372,6 +391,83 @@ class UsersController extends AppController
         $this->Flash->success(__('You have been signed out.'));
 
         return $this->redirect(['action' => 'welcome']);
+    }
+
+    /**
+     * View and update the signed-in user's profile.
+     *
+     * @return \Cake\Http\Response|null
+     */
+    public function profile()
+    {
+        $this->request->allowMethod(['get', 'post']);
+        $userId = $this->currentUserId();
+        if ($userId === null) {
+            return $this->redirect(['action' => 'login']);
+        }
+
+        $users = $this->getTableLocator()->get('Users');
+        $user = $users->get($userId);
+        $this->Authorization->authorize($user, 'view');
+
+        if ($this->request->is('post')) {
+            $existingPicture = $user->get('profile_picture');
+            $pictureUpload = $this->request->getUploadedFile('profile_picture');
+            $picture = $this->readProfilePicture($pictureUpload);
+            $mobile = trim((string)($this->request->getData('mobile') ?? ''));
+            $user = $users->patchEntity(
+                $user,
+                ['mobile' => $mobile],
+                ['fields' => ['mobile']],
+            );
+
+            if ($picture['error'] !== null) {
+                $user->setError('profile_picture', $picture['error']);
+            }
+
+            $storedPicturePath = null;
+            if (
+                $user->getErrors() === []
+                && $picture['contents'] !== null
+                && $picture['extension'] !== null
+            ) {
+                $storedPicture = $this->storeProfilePicture($picture['contents'], $picture['extension']);
+                $storedPicturePath = $storedPicture['path'];
+                $user->set('profile_picture', $storedPicture['filename']);
+            }
+
+            if ($user->getErrors() === [] && $users->save($user)) {
+                $this->Flash->success(__('Your profile has been updated.'));
+
+                return $this->redirect(['action' => 'profile']);
+            }
+
+            if ($storedPicturePath !== null && is_file($storedPicturePath)) {
+                unlink($storedPicturePath);
+                $user->set('profile_picture', $existingPicture);
+            }
+            $this->Flash->error(__('Your profile could not be updated. Please review the form.'));
+        }
+
+        $registrations = $this->getTableLocator()->get('TournamentRegistrations');
+        $summaryQuery = $registrations->find();
+        $summary = $summaryQuery
+            ->select([
+                'contest_count' => $summaryQuery->func()->count('*'),
+                'wins' => $summaryQuery->func()->sum('wins'),
+                'draws' => $summaryQuery->func()->sum('draws'),
+                'losses' => $summaryQuery->func()->sum('losses'),
+            ])
+            ->where(['TournamentRegistrations.user_id' => $userId])
+            ->first();
+
+        $this->set([
+            'user' => $user,
+            'contestCount' => (int)($summary?->get('contest_count') ?? 0),
+            'wins' => (int)($summary?->get('wins') ?? 0),
+            'draws' => (int)($summary?->get('draws') ?? 0),
+            'losses' => (int)($summary?->get('losses') ?? 0),
+        ]);
     }
 
     /**
