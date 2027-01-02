@@ -23,6 +23,7 @@ $title = $this->fetch('title') ?: 'Chess Arena';
     <?= $this->Html->charset() ?>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
     <title><?= h($title) ?> · Chess Arena</title>
+    <link rel="icon" type="image/svg+xml" href="<?= $this->Url->build('/img/chess-arena.svg') ?>">
     <?= $this->Html->meta('csrf-token', $csrfToken) ?>
     <?= $this->Html->meta('viewport', 'width=device-width, initial-scale=1') ?>
     <?= $this->Html->css(['adminlte/adminlte.min.css', 'fonts/font-awesome.min.css', 'plugins/overlayscrollbars.min.css', 'fonts.css', 'arena.css']) ?>
