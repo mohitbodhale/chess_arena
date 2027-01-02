@@ -22,7 +22,11 @@ $this->assign('title', 'Create account');
                 : 'Create an account to join Chess Arena and enter tournaments.' ?>
         </p>
 
-        <?= $this->Form->create($user, ['class' => 'needs-validation', 'novalidate' => true]) ?>
+        <?= $this->Form->create($user, [
+            'class' => 'needs-validation',
+            'novalidate' => true,
+            'enctype' => 'multipart/form-data',
+        ]) ?>
         <div class="field">
             <?= $this->Form->label('username', 'Handle') ?>
             <?= $this->Form->text('username', [
@@ -32,7 +36,7 @@ $this->assign('title', 'Create account');
                 'required' => true,
             ]) ?>
             <?php $usernameError = $user->getError('username'); ?>
-            <?php if ($usernameError) : ?>
+            <?php if (!empty($usernameError[0])) : ?>
                 <div class="error"><?= h((string)$usernameError[0]) ?></div>
             <?php endif; ?>
         </div>
@@ -45,8 +49,33 @@ $this->assign('title', 'Create account');
                 'required' => true,
             ]) ?>
             <?php $emailError = $user->getError('email'); ?>
-            <?php if ($emailError) : ?>
+            <?php if (!empty($emailError[0])) : ?>
                 <div class="error"><?= h((string)$emailError[0]) ?></div>
+            <?php endif; ?>
+        </div>
+        <div class="field">
+            <?= $this->Form->label('mobile', 'Mobile number (optional)') ?>
+            <?= $this->Form->text('mobile', [
+                'class' => 'form-control',
+                'placeholder' => '+91 98765 43210',
+                'autocomplete' => 'tel',
+                'inputmode' => 'tel',
+            ]) ?>
+            <?php $mobileError = $user->getError('mobile'); ?>
+            <?php if (!empty($mobileError[0])) : ?>
+                <div class="error"><?= h((string)$mobileError[0]) ?></div>
+            <?php endif; ?>
+        </div>
+        <div class="field">
+            <?= $this->Form->label('profile_picture', 'Profile picture (optional)') ?>
+            <?= $this->Form->file('profile_picture', [
+                'class' => 'form-control',
+                'accept' => 'image/jpeg,image/png,image/webp',
+            ]) ?>
+            <small class="tiny muted">JPEG, PNG, or WebP · up to 2 MB</small>
+            <?php $pictureError = $user->getError('profile_picture'); ?>
+            <?php if (!empty($pictureError[0])) : ?>
+                <div class="error"><?= h((string)$pictureError[0]) ?></div>
             <?php endif; ?>
         </div>
         <div class="field">
@@ -58,7 +87,7 @@ $this->assign('title', 'Create account');
                 'required' => true,
             ]) ?>
             <?php $passwordError = $user->getError('password'); ?>
-            <?php if ($passwordError) : ?>
+            <?php if (!empty($passwordError[0])) : ?>
                 <div class="error"><?= h((string)$passwordError[0]) ?></div>
             <?php endif; ?>
         </div>
@@ -73,3 +102,4 @@ $this->assign('title', 'Create account');
         </p>
     </div>
 </div>
+<?= $this->Html->script('register-availability.js') ?>

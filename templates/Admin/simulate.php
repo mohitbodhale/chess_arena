@@ -48,8 +48,10 @@ $this->assign('title', 'Match simulator');
                                         </span>
                                     </td>
                                     <td>
-                                        <span class="pill <?= $item->get('status') === 'Live' ? 'is-live' : 'is-done' ?>">
-                                            <?= h((string)$item->get('status')) ?>
+                                        <span class="pill <?= $item->get('status') === 'Live'
+                                            ? 'is-live'
+                                            : ($item->get('status') === 'Pending' ? 'is-open' : 'is-done') ?>">
+                                            <?= h($item->get('status') === 'Pending' ? 'Scheduled' : (string)$item->get('status')) ?>
                                         </span>
                                     </td>
                                     <td class="text-right">
@@ -97,10 +99,18 @@ $this->assign('title', 'Match simulator');
                         </div>
                         <div class="d-flex justify-content-between mt-2" style="font-size:.9rem;">
                             <span class="muted">Status</span>
-                            <span class="pill <?= $match->get('status') === 'Live' ? 'is-live' : 'is-done' ?>">
-                                <?= h((string)$match->get('status')) ?>
+                            <span class="pill <?= $match->get('status') === 'Live'
+                                ? 'is-live'
+                                : ($match->get('status') === 'Pending' ? 'is-open' : 'is-done') ?>">
+                                <?= h($match->get('status') === 'Pending' ? 'Scheduled' : (string)$match->get('status')) ?>
                             </span>
                         </div>
+                        <?php if ($match->get('status') === 'Pending' && $match->get('scheduled_at') !== null) : ?>
+                            <div class="d-flex justify-content-between mt-2" style="font-size:.9rem;">
+                                <span class="muted">Scheduled</span>
+                                <span class="tiny"><?= h(date('M j, Y g:i A', strtotime((string)$match->get('scheduled_at')))) ?></span>
+                            </div>
+                        <?php endif; ?>
                         <div class="d-flex justify-content-between mt-2" style="font-size:.9rem;">
                             <span class="muted">Result</span>
                             <span class="mono tiny"><?= h((string)($match->get('result') ?? '—')) ?></span>

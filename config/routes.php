@@ -56,6 +56,7 @@ return function (RouteBuilder $routes): void {
          */
         $builder->connect('/login', ['controller' => 'Users', 'action' => 'login'], ['_name' => 'login']);
         $builder->connect('/register', ['controller' => 'Users', 'action' => 'register'], ['_name' => 'register']);
+        $builder->connect('/users/availability', ['controller' => 'Users', 'action' => 'checkAvailability'], ['_name' => 'users_availability']);
         $builder->connect('/logout', ['controller' => 'Users', 'action' => 'logout'], ['_name' => 'logout']);
 
         /*
@@ -80,6 +81,11 @@ return function (RouteBuilder $routes): void {
             '/matches/play/{id}',
             ['controller' => 'Matches', 'action' => 'play'],
             ['_name' => 'match_play'],
+        )->setPass(['id'])->setPatterns(['id' => '\d+']);
+        $builder->connect(
+            '/matches/start/{id}',
+            ['controller' => 'Matches', 'action' => 'start'],
+            ['_name' => 'match_start'],
         )->setPass(['id'])->setPatterns(['id' => '\d+']);
         $builder->connect(
             '/matches/move/{id}',

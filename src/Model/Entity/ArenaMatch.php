@@ -28,6 +28,7 @@ use DateTimeInterface;
  * @property bool $is_tiebreak
  * @property bool $is_third_place
  * @property int|null $tiebreak_for_match_id
+ * @property \Cake\I18n\DateTime|string|null $scheduled_at
  * @property \Cake\I18n\DateTime|string|null $started_at
  * @property \Cake\I18n\DateTime|string|null $ended_at
  * @property \Cake\I18n\DateTime $created_at
@@ -65,6 +66,7 @@ class ArenaMatch extends Entity
         'is_tiebreak' => true,
         'is_third_place' => true,
         'tiebreak_for_match_id' => true,
+        'scheduled_at' => true,
         'started_at' => true,
         'ended_at' => true,
         'created_at' => true,

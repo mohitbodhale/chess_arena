@@ -14,6 +14,8 @@ use App\Service\Tournament\MatchService;
 $this->assign('title', 'Live match');
 $whiteName = (string)($match->get('white_player')['username'] ?? 'White');
 $blackName = (string)($match->get('black_player')['username'] ?? 'Black');
+$whitePicture = (string)($match->get('white_player')['profile_picture'] ?? '');
+$blackPicture = (string)($match->get('black_player')['profile_picture'] ?? '');
 $matchId = (int)$match->get('id');
 $isOver = ($state['status'] ?? 'Live') !== 'Live';
 $tournament = $match->get('tournament');
@@ -56,7 +58,12 @@ $isChessScoring = $tournamentFormat === 'swiss' || $isLeagueStage;
                 <div class="d-flex justify-content-between align-items-center mb-3">
                     <div class="d-flex align-items-center player-card" data-card="b">
                         <span class="avatar mr-2" style="width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:var(--bg-elev-2);border:1px solid var(--line);font-size:.72rem;">
-                            <?= h(strtoupper(substr($blackName, 0, 2))) ?>
+                            <?php if ($blackPicture !== '') : ?>
+                                <img src="<?= h($this->Url->build('/uploads/profile-pictures/' . rawurlencode($blackPicture))) ?>"
+                                     alt="<?= h($blackName) ?>" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;">
+                            <?php else : ?>
+                                <?= h(strtoupper(substr($blackName, 0, 2))) ?>
+                            <?php endif; ?>
                         </span>
                         <div>
                             <div style="font-weight:600;font-size:.95rem;" data-player="b"><?= h($blackName) ?></div>
@@ -77,7 +84,12 @@ $isChessScoring = $tournamentFormat === 'swiss' || $isLeagueStage;
                 <div class="d-flex justify-content-between align-items-center mt-3">
                     <div class="d-flex align-items-center player-card" data-card="w">
                         <span class="avatar mr-2" style="width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:var(--bg-elev-2);border:1px solid var(--line);font-size:.72rem;">
-                            <?= h(strtoupper(substr($whiteName, 0, 2))) ?>
+                            <?php if ($whitePicture !== '') : ?>
+                                <img src="<?= h($this->Url->build('/uploads/profile-pictures/' . rawurlencode($whitePicture))) ?>"
+                                     alt="<?= h($whiteName) ?>" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;">
+                            <?php else : ?>
+                                <?= h(strtoupper(substr($whiteName, 0, 2))) ?>
+                            <?php endif; ?>
                         </span>
                         <div>
                             <div style="font-weight:600;font-size:.95rem;" data-player="w"><?= h($whiteName) ?></div>

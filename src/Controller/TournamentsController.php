@@ -140,6 +140,7 @@ class TournamentsController extends AppController
 
         $matches->orderBy([
             new \Cake\Database\Expression\QueryExpression('CASE Matches.status WHEN "Live" THEN 0 WHEN "Pending" THEN 1 ELSE 2 END'),
+            'Matches.scheduled_at' => 'ASC',
             'Matches.id',
         ]);
 

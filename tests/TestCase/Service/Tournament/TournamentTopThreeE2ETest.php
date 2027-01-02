@@ -134,13 +134,13 @@ class TournamentTopThreeE2ETest extends TestCase
         $matchService = new MatchService();
         $matchService->start($tournament);
 
-        // Keep forcing every live match until the bracket/league is fully played.
+        // Keep forcing every unresolved match until the bracket/league is fully played.
         $guard = 0;
         while ($guard++ < 200) {
             $live = $matches->find()
                 ->where([
                     'Matches.tournament_id' => $tournamentId,
-                    'Matches.status' => 'Live',
+                    'Matches.status IN' => ['Pending', 'Live'],
                 ])
                 ->orderBy(['Matches.round_number' => 'ASC', 'Matches.id' => 'ASC'])
                 ->all()

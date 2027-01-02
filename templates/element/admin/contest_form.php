@@ -62,9 +62,9 @@ if ($startValue instanceof \Cake\I18n\DateTime) {
                         'placeholder' => 'Friday Night Blitz Championship',
                         'required' => true,
                     ]) ?>
-                    <?php $titleErrors = $tournament->getErrors(); ?>
-                    <?php if (isset($titleErrors['title'])) : ?>
-                        <div class="error"><?= h((string)$titleErrors['title'][0]) ?></div>
+                    <?php $titleErrors = $tournament->getError('title'); ?>
+                    <?php if (!empty($titleErrors[0])) : ?>
+                        <div class="error"><?= h((string)$titleErrors[0]) ?></div>
                     <?php endif; ?>
                 </div>
             </div>

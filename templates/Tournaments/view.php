@@ -191,8 +191,13 @@ $defaultRules = match ((string)$tournament->get('tournament_format')) {
                             <?php elseif ($myMatch !== null) : ?>
                                 <a class="btn-arena is-ghost"
                                    href="<?= $this->Url->build(['controller' => 'Matches', 'action' => 'play', $myMatch->get('id')]) ?>">
-                                    Your board
+                                    <?= $myMatch->get('status') === 'Pending' ? 'Scheduled match' : 'Your board' ?>
                                 </a>
+                            <?php endif; ?>
+                            <?php if ($myMatch !== null && $myMatch->get('status') === 'Pending' && $myMatch->get('scheduled_at') !== null) : ?>
+                                <span class="tiny muted">
+                                    <?= h(date('M j, Y g:i A', strtotime((string)$myMatch->get('scheduled_at')))) ?>
+                                </span>
                             <?php endif; ?>
                             <?php if ($status === 'Upcoming') : ?>
                                 <?= $this->Form->postLink(
@@ -276,8 +281,13 @@ $defaultRules = match ((string)$tournament->get('tournament_format')) {
                                             <span class="pill <?= $match->get('status') === 'Live'
                                                 ? 'is-live'
                                                 : ($match->get('status') === 'Completed' ? 'is-done' : 'is-open') ?>">
-                                                <?= h((string)$match->get('status')) ?>
+                                                <?= h($match->get('status') === 'Pending' ? 'Scheduled' : (string)$match->get('status')) ?>
                                             </span>
+                                            <?php if ($match->get('status') === 'Pending' && $match->get('scheduled_at') !== null) : ?>
+                                                <div class="tiny muted">
+                                                    <?= h(date('M j, Y g:i A', strtotime((string)$match->get('scheduled_at')))) ?>
+                                                </div>
+                                            <?php endif; ?>
                                         </td>
                                         <td class="mono tiny"><?= h((string)($match->get('result') ?? '—')) ?></td>
                                         <td class="text-right">
@@ -316,51 +326,153 @@ $defaultRules = match ((string)$tournament->get('tournament_format')) {
                         </div>
 
                         <div class="round-tree" style="overflow-x:auto;padding-top:.75rem;">
-                            <div class="round-tree-columns" style="display:flex;gap:1.25rem;min-width:max-content;align-items:flex-start;">
-                                <?php foreach ($roundTree['rounds'] as $roundNumber => $roundData) :
-                                    $label = $roundTree['round_labels'][$roundNumber] ?? ('Round ' . $roundNumber);
-                                    $isFinalRound = $roundNumber === (int)$roundTree['total_rounds'];
+                            <?php if ($roundTree['is_elimination']) : ?>
+                                <?php
+                                // Single-elimination bracket: one column per round,
+                                // match cards linked by their feeding matches.
+                                $roundsByNumber = [];
+                                foreach ($roundTree['rounds'] as $roundData) {
+                                    $roundsByNumber[$roundData['round']] = $roundData;
+                                }
                                 ?>
-                                    <div class="round-tree-column" style="display:flex;flex-direction:column;gap:.75rem;min-width:230px;flex:0 0 auto;">
-                                        <div class="pill <?= $isFinalRound ? 'is-done' : 'is-open' ?>" style="align-self:flex-start;">
-                                            <?= h($label) ?>
-                                        </div>
-                                        <?php foreach ($roundData['matches'] as $match) :
-                                            $winnerId = null;
-                                            if ($match['result'] === 'White_Win') {
-                                                $winnerId = $match['white']['id'];
-                                            } elseif ($match['result'] === 'Black_Win') {
-                                                $winnerId = $match['black']['id'];
-                                            }
-                                            $label = $match['is_third_place'] ? '3rd place' : ($match['is_tiebreak'] ? 'Tiebreak' : null);
-                                        ?>
-                                            <div class="surface surface-pad"
-                                                 style="flex:0 0 auto;border-radius:10px;border:1px solid var(--line);background:var(--bg-elev-2);min-width:210px;">
-                                                <div class="tiny muted mb-1" style="display:flex;justify-content:space-between;">
-                                                    <span>#<?= (int)$match['id'] ?></span>
-                                                    <span>
-                                                        <?php if ($match['status'] === 'Completed') : ?>
-                                                            <span class="pill is-done"><?= h($label ?? $match['result']) ?></span>
-                                                        <?php else : ?>
-                                                            <span class="pill is-open">Live</span>
-                                                        <?php endif; ?>
-                                                    </span>
-                                                </div>
-                                                <div style="font-size:.9rem;line-height:1.5;">
-                                                    <div style="<?= $match['white']['id'] === $winnerId ? 'font-weight:700;' : '' ?>opacity:<?= $winnerId !== null && $match['white']['id'] !== $winnerId ? '.55' : '1' ?>;">
-                                                        <?= $match['white']['id'] === $winnerId ? '<i class="fa fa-trophy" style="font-size:.7rem;"></i> ' : '' ?>
-                                                        <?= h($match['white']['username']) ?>
-                                                    </div>
-                                                    <div style="<?= $match['black']['id'] === $winnerId ? 'font-weight:700;' : '' ?>opacity:<?= $winnerId !== null && $match['black']['id'] !== $winnerId ? '.55' : '1' ?>;">
-                                                        <?= $match['black']['id'] === $winnerId ? '<i class="fa fa-trophy" style="font-size:.7rem;"></i> ' : '' ?>
-                                                        <?= h($match['black']['username']) ?>
-                                                    </div>
-                                                </div>
+                                <div class="bracket-graph" style="display:flex;gap:2rem;min-width:max-content;align-items:flex-start;padding:1rem 0.25rem;">
+                                    <?php foreach ($roundTree['rounds'] as $roundData) :
+                                        $roundNumber = $roundData['round'];
+                                        $label = $roundTree['round_labels'][$roundNumber] ?? ('Round ' . $roundNumber);
+                                        $isFinalRound = $roundNumber === (int)$roundTree['total_rounds'];
+                                    ?>
+                                        <div class="bracket-column" style="display:flex;flex-direction:column;gap:1.5rem;min-width:250px;flex:0 0 auto;">
+                                            <div class="pill <?= $isFinalRound ? 'is-done' : 'is-open' ?>" style="align-self:center;">
+                                                <?= h($label) ?>
                                             </div>
-                                        <?php endforeach; ?>
-                                    </div>
-                                <?php endforeach; ?>
-                            </div>
+                                            <?php foreach ($roundData['matches'] as $match) :
+                                                $winnerId = null;
+                                                if ($match['result'] === 'White_Win') { $winnerId = $match['white']['id']; }
+                                                elseif ($match['result'] === 'Black_Win') { $winnerId = $match['black']['id']; }
+                                                $tag = $match['is_third_place'] ? '3rd place' : ($match['is_tiebreak'] ? 'Tiebreak' : null);
+                                            ?>
+                                                <div class="bracket-card surface surface-pad"
+                                                     style="flex:0 0 auto;border-radius:12px;border:1px solid var(--line);background:var(--bg-elev-2);min-width:230px;position:relative;">
+                                                    <div class="tiny muted mb-1" style="display:flex;justify-content:space-between;">
+                                                        <span>#<?= (int)$match['id'] ?></span>
+                                                        <span>
+                                                            <?php if ($match['status'] === 'Completed') : ?>
+                                                                <span class="pill is-done"><?= h($tag ?? $match['result']) ?></span>
+                                                            <?php else : ?>
+                                                                <span class="pill is-open">Live</span>
+                                                            <?php endif; ?>
+                                                        </span>
+                                                    </div>
+                                                    <div style="font-size:.9rem;line-height:1.55;">
+                                                        <div style="<?= $match['white']['id'] === $winnerId ? 'font-weight:700;' : '' ?>opacity:<?= $winnerId !== null && $match['white']['id'] !== $winnerId ? '.5' : '1' ?>;">
+                                                            <?= $match['white']['id'] === $winnerId ? '<i class="fa fa-trophy" style="font-size:.7rem;"></i> ' : '' ?><?= h($match['white']['username']) ?>
+                                                        </div>
+                                                        <div style="<?= $match['black']['id'] === $winnerId ? 'font-weight:700;' : '' ?>opacity:<?= $winnerId !== null && $match['black']['id'] !== $winnerId ? '.5' : '1' ?>;">
+                                                            <?= $match['black']['id'] === $winnerId ? '<i class="fa fa-trophy" style="font-size:.7rem;"></i> ' : '' ?><?= h($match['black']['username']) ?>
+                                                        </div>
+                                                    </div>
+                                                    <?php if (!empty($match['feeds'])) : ?>
+                                                        <div class="bracket-connector" style="position:absolute;left:100%;top:50%;width:2rem;border-top:2px solid var(--accent-line);"></div>
+                                                    <?php endif; ?>
+                                                </div>
+                                            <?php endforeach; ?>
+                                            <?php foreach ($roundData['byes'] as $bye) : ?>
+                                                <div class="bracket-card bye-card surface surface-pad"
+                                                     style="flex:0 0 auto;border-radius:12px;border:1px dashed var(--accent-line);background:var(--accent-soft);min-width:230px;font-size:.85rem;color:var(--accent);">
+                                                    <i class="fa fa-hourglass-half"></i> BYE — <?= h($bye['username']) ?>
+                                                    <span class="mono tiny" style="float:right;">+<?= number_format($bye['points_awarded'], 1) ?></span>
+                                                </div>
+                                            <?php endforeach; ?>
+                                        </div>
+                                    <?php endforeach; ?>
+                                </div>
+                            <?php else : ?>
+                                <?php
+                                // League + playoffs: league rounds as rows (each a graph
+                                // of matches with BYE chips), then the playoff bracket.
+                                $leagueRounds = (int)$roundTree['league_rounds'];
+                                $playoffRounds = array_values(array_filter(
+                                    $roundTree['rounds'],
+                                    static fn(array $r): bool => $r['round'] > $leagueRounds,
+                                ));
+                                ?>
+                                <div class="league-graph">
+                                    <div class="pill is-open mb-2">League rounds · every player meets every other once (odd fields get a BYE each round)</div>
+                                    <?php foreach ($roundTree['rounds'] as $roundData) :
+                                        if ($roundData['round'] > $leagueRounds) { continue; }
+                                        $label = $roundTree['round_labels'][$roundData['round']] ?? ('League round ' . $roundData['round']);
+                                    ?>
+                                        <div class="league-round-surface surface surface-pad mb-2"
+                                             style="border-radius:12px;border:1px solid var(--line);background:var(--bg-elev-2);">
+                                            <div class="tiny muted mb-1"><?= h($label) ?></div>
+                                            <div style="display:flex;flex-wrap:wrap;gap:.5rem;">
+                                                <?php foreach ($roundData['matches'] as $match) :
+                                                    $winnerId = null;
+                                                    if ($match['result'] === 'White_Win') { $winnerId = $match['white']['id']; }
+                                                    elseif ($match['result'] === 'Black_Win') { $winnerId = $match['black']['id']; }
+                                                ?>
+                                                    <div class="league-match mono tiny"
+                                                         style="padding:.4rem .7rem;border-radius:8px;border:1px solid var(--line);background:var(--bg-elev);color:var(--text-dim);">
+                                                        <?= h($match['white']['username']) ?> vs <?= h($match['black']['username']) ?>
+                                                        <?php if ($match['status'] === 'Completed') : ?>
+                                                            <span style="color:var(--accent);">→ <?= h($winnerId !== null ? ($match['white']['id'] === $winnerId ? $match['white']['username'] : $match['black']['username']) : '?') ?></span>
+                                                        <?php else : ?>
+                                                            <span style="color:var(--warn);">Live</span>
+                                                        <?php endif; ?>
+                                                    </div>
+                                                <?php endforeach; ?>
+                                                <?php foreach ($roundData['byes'] as $bye) : ?>
+                                                    <div class="league-bye mono tiny"
+                                                         style="padding:.4rem .7rem;border-radius:8px;border:1px dashed var(--accent-line);background:var(--accent-soft);color:var(--accent);">
+                                                        <i class="fa fa-hourglass-half"></i> BYE <?= h($bye['username']) ?> (+<?= number_format($bye['points_awarded'], 1) ?>)
+                                                    </div>
+                                                <?php endforeach; ?>
+                                            </div>
+                                        </div>
+                                    <?php endforeach; ?>
+
+                                    <?php if ($playoffRounds !== []) : ?>
+                                        <div class="pill is-done mb-2 mt-3">Playoffs · top four advance</div>
+                                        <div class="bracket-graph" style="display:flex;gap:2rem;min-width:max-content;align-items:flex-start;padding:.5rem 0.25rem;">
+                                            <?php foreach ($playoffRounds as $roundData) :
+                                                $label = $roundTree['round_labels'][$roundData['round']] ?? ('Round ' . $roundData['round']);
+                                            ?>
+                                                <div class="bracket-column" style="display:flex;flex-direction:column;gap:1rem;min-width:240px;flex:0 0 auto;">
+                                                    <div class="pill is-open"><?= h($label) ?></div>
+                                                    <?php foreach ($roundData['matches'] as $match) :
+                                                        $winnerId = null;
+                                                        if ($match['result'] === 'White_Win') { $winnerId = $match['white']['id']; }
+                                                        elseif ($match['result'] === 'Black_Win') { $winnerId = $match['black']['id']; }
+                                                        $tag = $match['is_third_place'] ? '3rd place' : null;
+                                                    ?>
+                                                        <div class="bracket-card surface surface-pad"
+                                                             style="flex:0 0 auto;border-radius:12px;border:1px solid var(--line);background:var(--bg-elev-2);min-width:230px;">
+                                                            <div class="tiny muted mb-1" style="display:flex;justify-content:space-between;">
+                                                                <span>#<?= (int)$match['id'] ?></span>
+                                                                <span>
+                                                                    <?php if ($match['status'] === 'Completed') : ?>
+                                                                        <span class="pill is-done"><?= h($tag ?? $match['result']) ?></span>
+                                                                    <?php else : ?>
+                                                                        <span class="pill is-open">Live</span>
+                                                                    <?php endif; ?>
+                                                                </span>
+                                                            </div>
+                                                            <div style="font-size:.9rem;line-height:1.55;">
+                                                                <div style="<?= $match['white']['id'] === $winnerId ? 'font-weight:700;' : '' ?>opacity:<?= $winnerId !== null && $match['white']['id'] !== $winnerId ? '.5' : '1' ?>;">
+                                                                    <?= $match['white']['id'] === $winnerId ? '<i class="fa fa-trophy" style="font-size:.7rem;"></i> ' : '' ?><?= h($match['white']['username']) ?>
+                                                                </div>
+                                                                <div style="<?= $match['black']['id'] === $winnerId ? 'font-weight:700;' : '' ?>opacity:<?= $winnerId !== null && $match['black']['id'] !== $winnerId ? '.5' : '1' ?>;">
+                                                                    <?= $match['black']['id'] === $winnerId ? '<i class="fa fa-trophy" style="font-size:.7rem;"></i> ' : '' ?><?= h($match['black']['username']) ?>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    <?php endforeach; ?>
+                                                </div>
+                                            <?php endforeach; ?>
+                                        </div>
+                                    <?php endif; ?>
+                                </div>
+                            <?php endif; ?>
                         </div>
                     </div>
                 <?php endif; ?>

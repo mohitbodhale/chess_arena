@@ -186,6 +186,10 @@ class MatchesTable extends Table
             ->allowEmptyString('tiebreak_for_match_id');
 
         $validator
+            ->dateTime('scheduled_at')
+            ->allowEmptyDateTime('scheduled_at');
+
+        $validator
             ->dateTime('started_at')
             ->allowEmptyDateTime('started_at');
 

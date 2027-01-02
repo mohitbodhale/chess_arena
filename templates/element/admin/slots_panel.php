@@ -280,8 +280,10 @@ $leagueRounds = (int)$roundProgress['total_rounds'] - ((int)$tournament->get('fi
                                 <td><?= h((string)($match->get('white_player')['username'] ?? '—')) ?></td>
                                 <td><?= h((string)($match->get('black_player')['username'] ?? '—')) ?></td>
                                 <td>
-                                    <span class="pill <?= $match->get('status') === 'Live' ? 'is-live' : 'is-done' ?>">
-                                        <?= h((string)$match->get('status')) ?>
+                                    <span class="pill <?= $match->get('status') === 'Live'
+                                        ? 'is-live'
+                                        : ($match->get('status') === 'Pending' ? 'is-open' : 'is-done') ?>">
+                                        <?= h($match->get('status') === 'Pending' ? 'Scheduled' : (string)$match->get('status')) ?>
                                     </span>
                                 </td>
                                 <td class="mono tiny"><?= h((string)($match->get('result') ?? '—')) ?></td>

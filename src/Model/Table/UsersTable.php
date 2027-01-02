@@ -99,6 +99,20 @@ class UsersTable extends Table
             ->add('email', 'unique', ['rule' => 'validateUnique', 'provider' => 'table']);
 
         $validator
+            ->scalar('mobile')
+            ->maxLength('mobile', 30)
+            ->add('mobile', 'phone', [
+                'rule' => static fn(string $value): bool => preg_match('/^\+?[0-9 ()-]{7,20}$/', $value) === 1,
+                'message' => 'Enter a valid mobile number.',
+            ])
+            ->allowEmptyString('mobile');
+
+        $validator
+            ->scalar('profile_picture')
+            ->maxLength('profile_picture', 255)
+            ->allowEmptyString('profile_picture');
+
+        $validator
             ->scalar('password')
             ->maxLength('password', 255)
             ->requirePresence('password', 'create')

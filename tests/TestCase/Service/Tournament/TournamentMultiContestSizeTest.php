@@ -111,6 +111,240 @@ class TournamentMultiContestSizeTest extends TestCase
         );
     }
 
+    /**
+     * Data provider: sizes that stress odd/even fields and byes.
+     */
+    public static function sizeProvider(): array
+    {
+        $sizes = [2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 16, 17, 31];
+        $cases = [];
+        foreach (['swiss', 'elimination', 'league_playoffs'] as $format) {
+            foreach ($sizes as $n) {
+                $cases["{$format}-{$n}"] = [$format, $n];
+            }
+        }
+
+        return $cases;
+    }
+
+    public function testSharedPlayersInTwoLargeContestsReceiveSeparateSlots(): void
+    {
+        $userIds = [];
+        for ($i = 0; $i < 12; $i++) {
+            $userIds[] = $this->makePlayer('shared_slot_' . $i, 2400 - $i * 50);
+        }
+
+        $matches = $this->getTableLocator()->get('Matches');
+        $registrations = $this->getTableLocator()->get('TournamentRegistrations');
+        $tournaments = $this->getTableLocator()->get('Tournaments');
+        $tournamentIds = [];
+
+        foreach (['Shared slot A', 'Shared slot B'] as $title) {
+            $tournament = (new TournamentService())->create([
+                'title' => $title,
+                'category' => \App\Service\Tournament\TimeControl::BLITZ,
+                'tournament_format' => 'swiss',
+                'max_slots' => 12,
+                'entry_fee' => 100,
+                'platform_fee' => 0,
+                'prize_pool' => 1200,
+                'prize_breakdown' => (new PayoutService())->templateRows('top3'),
+                'prize_winners_count' => 3,
+                'base_seconds' => 180,
+                'increment_seconds' => 0,
+                'rules' => '',
+                'start_time' => date('Y-m-d H:i:s'),
+            ], $this->adminId);
+            $tournamentId = (int)$tournament->get('id');
+            $this->createdTournamentIds[] = $tournamentId;
+            $tournamentIds[] = $tournamentId;
+
+            foreach ($userIds as $userId) {
+                $registration = $registrations->newEntity([
+                    'tournament_id' => $tournamentId,
+                    'user_id' => $userId,
+                    'score' => 0,
+                    'time_bonus' => 0,
+                    'wins' => 0,
+                    'draws' => 0,
+                    'losses' => 0,
+                    'rank' => 0,
+                    'prize_won' => 0,
+                    'status' => 'Registered',
+                    'registered_at' => date('Y-m-d H:i:s'),
+                ]);
+                $this->assertNotFalse($registrations->save($registration));
+            }
+
+            $tournament = $tournaments->get($tournamentId);
+            $tournament->set('filled_slots', count($userIds));
+            $tournaments->saveOrFail($tournament);
+            $this->assertSame(6, (new MatchService())->start($tournament));
+        }
+
+        $this->assertSame(12, (int)$registrations->find()
+            ->where(['TournamentRegistrations.tournament_id' => $tournamentIds[0]])
+            ->count());
+        $this->assertSame(12, (int)$registrations->find()
+            ->where(['TournamentRegistrations.tournament_id' => $tournamentIds[1]])
+            ->count());
+
+        $contestMatches = [];
+        foreach ($tournamentIds as $tournamentId) {
+            $contestMatches[] = $matches->find()
+                ->where(['Matches.tournament_id' => $tournamentId, 'Matches.round_number' => 1])
+                ->all()
+                ->toList();
+        }
+        $this->assertCount(6, $contestMatches[0]);
+        $this->assertCount(6, $contestMatches[1]);
+
+        foreach ($contestMatches[0] as $firstMatch) {
+            $this->assertSame('Pending', $firstMatch->get('status'));
+            $this->assertNotNull($firstMatch->get('scheduled_at'));
+            $firstPlayers = [
+                (int)$firstMatch->get('white_player_id'),
+                (int)$firstMatch->get('black_player_id'),
+            ];
+            foreach ($contestMatches[1] as $secondMatch) {
+                $secondPlayers = [
+                    (int)$secondMatch->get('white_player_id'),
+                    (int)$secondMatch->get('black_player_id'),
+                ];
+                if (array_intersect($firstPlayers, $secondPlayers) === []) {
+                    continue;
+                }
+
+                $this->assertNotNull($secondMatch->get('scheduled_at'));
+                $slotGap = abs(
+                    strtotime((string)$firstMatch->get('scheduled_at'))
+                    - strtotime((string)$secondMatch->get('scheduled_at')),
+                );
+                $this->assertGreaterThanOrEqual(30 * 60, $slotGap);
+            }
+        }
+
+        $match = $contestMatches[0][0];
+        $player = $this->getTableLocator()->get('Users')->get($match->get('white_player_id'));
+        $match->set('scheduled_at', date('Y-m-d H:i:s', time() + 300));
+        $matches->saveOrFail($match);
+        $startResult = (new MatchService())->startScheduledMatch($match, $player);
+        $this->assertFalse($startResult['ok']);
+
+        $match->set('scheduled_at', date('Y-m-d H:i:s', time() - 60));
+        $matches->saveOrFail($match);
+        $startResult = (new MatchService())->startScheduledMatch($match, $player);
+        $this->assertTrue($startResult['ok']);
+        $this->assertSame('Live', $startResult['state']['status']);
+    }
+
+    /**
+     * A universal scenario: for any player count and any format, starting the
+     * contest must pair or give a bye to every single player in round 1.
+     */
+    #[DataProvider('sizeProvider')]
+    public function testEveryPlayerIsPairedOrByedInRoundOne(string $format, int $n): void
+    {
+        $ratings = [];
+        for ($i = 0; $i < $n; $i++) {
+            $ratings[] = 2800 - $i * 50;
+        }
+
+        $result = $this->startTournament('Coverage ' . $format . ' ' . $n, $format, $ratings);
+
+        $this->assertSame(
+            $n,
+            $result['covered'],
+            "{$format} with {$n} players must cover every player in round 1",
+        );
+        $this->assertSame(0, $result['missing'], "{$format} with {$n} players: no player may be dropped");
+        // Round 1 must consist of matches (2 players each) plus byes (1 each)
+        // summing to the field size.
+        $this->assertSame(
+            $n,
+            $result['matchesR1'] * 2 + $result['byesR1'],
+            'Round 1 players (matches x2 + byes) must equal the field size',
+        );
+    }
+
+    /**
+     * Create a tournament, register n players and start it (without playing),
+     * returning round-1 coverage statistics.
+     *
+     * @return array{matchesR1:int,byesR1:int,covered:int,missing:int}
+     */
+    private function startTournament(string $title, string $format, array $ratings): array
+    {
+        $svc = new TournamentService();
+        $matches = $this->getTableLocator()->get('Matches');
+        $regs = $this->getTableLocator()->get('TournamentRegistrations');
+        $byes = $this->getTableLocator()->get('TournamentByes');
+        $tournaments = $this->getTableLocator()->get('Tournaments');
+
+        $playerCount = count($ratings);
+        $tournament = $svc->create([
+            'title' => $title,
+            'category' => \App\Service\Tournament\TimeControl::BLITZ,
+            'tournament_format' => $format,
+            'max_slots' => $playerCount,
+            'entry_fee' => 100000 / $playerCount,
+            'platform_fee' => 0,
+            'prize_pool' => 100000,
+            'prize_breakdown' => (new PayoutService())->templateRows('top3'),
+            'prize_winners_count' => 3,
+            'base_seconds' => 180,
+            'increment_seconds' => 0,
+            'rules' => '',
+            'start_time' => date('Y-m-d H:i:s'),
+        ], $this->adminId);
+        $this->createdTournamentIds[] = (int)$tournament->get('id');
+        $tournamentId = (int)$tournament->get('id');
+
+        $tournament = $tournaments->get($tournamentId);
+        $tournament->set('filled_slots', $playerCount);
+        $tournaments->save($tournament);
+
+        foreach ($ratings as $i => $rating) {
+            $userId = $this->makePlayer('cov_' . $tournamentId . '_' . $i, $rating);
+            $reg = $regs->newEntity([
+                'tournament_id' => $tournamentId,
+                'user_id' => $userId,
+                'score' => 0, 'time_bonus' => 0, 'wins' => 0, 'draws' => 0, 'losses' => 0,
+                'rank' => 0, 'prize_won' => 0, 'status' => 'Registered',
+                'registered_at' => date('Y-m-d H:i:s'),
+            ]);
+            $saved = $regs->save($reg);
+            $this->assertNotFalse($saved, 'Registration must be saved: ' . json_encode($reg?->getErrors()));
+        }
+
+        $matchService = new MatchService();
+        $matchService->start($tournament);
+
+        $inMatch = [];
+        foreach ($matches->find()
+            ->where(['Matches.tournament_id' => $tournamentId, 'Matches.round_number' => 1])
+            ->all() as $m) {
+            $inMatch[(int)$m->get('white_player_id')] = true;
+            $inMatch[(int)$m->get('black_player_id')] = true;
+        }
+        $inBye = [];
+        foreach ($byes->find()
+            ->where(['TournamentByes.tournament_id' => $tournamentId, 'TournamentByes.round_number' => 1])
+            ->all() as $b) {
+            $inBye[(int)$b->get('user_id')] = true;
+        }
+        $covered = array_keys(array_merge($inMatch, $inBye));
+
+        return [
+            'matchesR1' => count($inMatch) > 0
+                ? (int)$matches->find()->where(['Matches.tournament_id' => $tournamentId, 'Matches.round_number' => 1])->count()
+                : 0,
+            'byesR1' => count($inBye),
+            'covered' => count($covered),
+            'missing' => $playerCount - count($covered),
+        ];
+    }
+
     public function testEliminationAndLeagueUseDifferentRoundCounts(): void
     {
         // Same field size, different formats, must both finish with three winners.
@@ -246,7 +480,10 @@ class TournamentMultiContestSizeTest extends TestCase
         $guard = 0;
         while ($guard++ < 1000) {
             $live = $matches->find()
-                ->where(['Matches.tournament_id' => $tournamentId, 'Matches.status' => 'Live'])
+                ->where([
+                    'Matches.tournament_id' => $tournamentId,
+                    'Matches.status IN' => ['Pending', 'Live'],
+                ])
                 ->orderBy(['Matches.round_number' => 'ASC', 'Matches.id' => 'ASC'])
                 ->all()->toList();
             if ($live === []) { break; }
@@ -331,7 +568,7 @@ class TournamentMultiContestSizeTest extends TestCase
             $live = $matches->find()
                 ->where([
                     'Matches.tournament_id' => $tournamentId,
-                    'Matches.status' => 'Live',
+                    'Matches.status IN' => ['Pending', 'Live'],
                 ])
                 ->orderBy(['Matches.round_number' => 'ASC', 'Matches.id' => 'ASC'])
                 ->all()

@@ -82,10 +82,14 @@ if ($status === 'Live') {
             <?php if ($isRegistered) : ?>
                 <span class="pill is-open mr-2">Joined</span>
             <?php endif; ?>
-            <?php if ($myMatch !== null && $myMatch->get('status') === 'Live') : ?>
+            <?php if ($myMatch !== null && in_array($myMatch->get('status'), ['Pending', 'Live'], true)) : ?>
                 <a class="btn-arena"
                    href="<?= $this->Url->build(['controller' => 'Matches', 'action' => 'play', $myMatch->get('id')]) ?>">
-                    <i class="fa fa-circle-play"></i> Play now
+                    <?php if ($myMatch->get('status') === 'Live') : ?>
+                        <i class="fa fa-circle-play"></i> Play now
+                    <?php else : ?>
+                        Scheduled match
+                    <?php endif; ?>
                 </a>
             <?php else : ?>
                 <a class="btn-arena"

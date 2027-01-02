@@ -86,8 +86,13 @@ $this->assign('title', 'My contests');
                                 <?php elseif ($myMatch !== null) : ?>
                                     <a class="btn-arena is-ghost"
                                        href="<?= $this->Url->build(['controller' => 'Matches', 'action' => 'play', $myMatch->get('id')]) ?>">
-                                        Your board
+                                        <?= $myMatch->get('status') === 'Pending' ? 'Scheduled match' : 'Your board' ?>
                                     </a>
+                                    <?php if ($myMatch->get('status') === 'Pending' && $myMatch->get('scheduled_at') !== null) : ?>
+                                        <span class="tiny muted">
+                                            <?= h(date('M j, Y g:i A', strtotime((string)$myMatch->get('scheduled_at')))) ?>
+                                        </span>
+                                    <?php endif; ?>
                                 <?php endif; ?>
                                 <a class="btn-arena is-muted"
                                    href="<?= $this->Url->build(['controller' => 'Tournaments', 'action' => 'seats', $contest->get('id')]) ?>">

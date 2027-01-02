@@ -52,12 +52,51 @@ class MatchesController extends AppController
             || (int)$match->get('black_player_id') === $userId
         );
 
+        if ($match->get('status') === 'Pending') {
+            $scheduledAt = $match->get('scheduled_at');
+            $scheduledTimestamp = $scheduledAt === null ? false : strtotime((string)$scheduledAt);
+            $this->set([
+                'match' => $match,
+                'canStart' => $isPlayer
+                    && $scheduledTimestamp !== false
+                    && $scheduledTimestamp <= time(),
+            ]);
+            $this->render('scheduled');
+
+            return;
+        }
+
         $this->set([
             'match' => $match,
             'state' => $this->matchService->state($match),
             'isWhite' => (int)$match->get('white_player_id') === $userId,
             'canPlay' => $isPlayer && $match->get('status') === 'Live',
         ]);
+    }
+
+    /**
+     * Start a scheduled match when its slot has arrived.
+     *
+     * @param string|null $id The match.
+     * @return \Cake\Http\Response
+     */
+    public function start(?string $id = null): Response
+    {
+        $this->request->allowMethod(['post']);
+
+        $match = $this->loadMatch($id);
+        $this->Authorization->authorize($match, 'view');
+        $user = $this->currentUser();
+        if ($user === null) {
+            return $this->redirect(['controller' => 'Users', 'action' => 'login']);
+        }
+
+        $result = $this->matchService->startScheduledMatch($match, $user);
+        if (!$result['ok']) {
+            $this->Flash->error(__($result['message']));
+        }
+
+        return $this->redirect(['action' => 'play', $match->get('id')]);
     }
 
     /**

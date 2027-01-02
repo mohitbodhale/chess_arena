@@ -6,6 +6,8 @@ namespace App\Controller;
 use App\Rbac\RoleRegistry;
 use App\Service\Tournament\WalletService;
 use Cake\Event\EventInterface;
+use Psr\Http\Message\UploadedFileInterface;
+use RuntimeException;
 
 /**
  * Authentication and the player profile.
@@ -22,7 +24,7 @@ class UsersController extends AppController
     {
         parent::beforeFilter($event);
 
-        $this->Authentication->addUnauthenticatedActions(['welcome', 'login', 'register', 'logout']);
+        $this->Authentication->addUnauthenticatedActions(['welcome', 'login', 'register', 'logout', 'checkAvailability']);
     }
 
     /**
@@ -153,16 +155,83 @@ class UsersController extends AppController
 
         if ($this->request->is('post')) {
             $data = $this->request->getData();
+            $pictureUpload = $this->request->getUploadedFile('profile_picture');
             $data['role_id'] = 3;
             $data['rating'] = 1200;
             $data['deposit_balance'] = '0.00';
             $data['winnings_balance'] = '0.00';
             $data['status'] = 'Active';
             $data['plain_password'] = $data['password'] ?? '';
+            unset($data['profile_picture']);
+
+            $user = $users->newEmptyEntity();
+
+            // Server-side availability pre-check (works even if JS is disabled).
+            $username = trim((string)($data['username'] ?? ''));
+            $email = trim((string)($data['email'] ?? ''));
+            $errors = [];
+            if ($username !== '') {
+                $taken = $users->find()
+                    ->where(['LOWER(Users.username) =' => mb_strtolower($username)])
+                    ->count();
+                if ($taken > 0) {
+                    $errors['username'] = ['That username is already taken.'];
+                }
+            }
+            if ($email !== '') {
+                $taken = $users->find()
+                    ->where(['LOWER(Users.email) =' => mb_strtolower($email)])
+                    ->count();
+                if ($taken > 0) {
+                    $errors['email'] = ['That email is already registered.'];
+                }
+            }
+            if ($errors !== []) {
+                $user = $users->patchEntity($user, $data);
+                foreach ($errors as $field => $messages) {
+                    foreach ($messages as $message) {
+                        $user->setError($field, $message);
+                    }
+                }
+
+                $this->set(compact('user', 'signupBonusEnabled'));
+
+                return;
+            }
+
+            $picture = $this->readProfilePicture($pictureUpload);
+            if ($picture['error'] !== null) {
+                $errors['profile_picture'] = [$picture['error']];
+            }
 
             $user = $users->patchEntity($user, $data);
 
             $user->set('plain_password', (string)($data['password'] ?? ''));
+
+            foreach ($errors as $field => $messages) {
+                foreach ($messages as $message) {
+                    $user->setError($field, $message);
+                }
+            }
+
+            $storedPicturePath = null;
+            if ($user->getErrors() === [] && $picture['contents'] !== null) {
+                $uploadDirectory = WWW_ROOT . 'uploads' . DIRECTORY_SEPARATOR . 'profile-pictures';
+                if (!is_dir($uploadDirectory) && !mkdir($uploadDirectory, 0755, true) && !is_dir($uploadDirectory)) {
+                    throw new RuntimeException('The profile-picture upload directory could not be created.');
+                }
+
+                $filename = bin2hex(random_bytes(16)) . '.' . $picture['extension'];
+                $storedPicturePath = $uploadDirectory . DIRECTORY_SEPARATOR . $filename;
+                $written = file_put_contents($storedPicturePath, $picture['contents'], LOCK_EX);
+                if ($written !== strlen($picture['contents'])) {
+                    if (is_file($storedPicturePath)) {
+                        unlink($storedPicturePath);
+                    }
+                    throw new RuntimeException('The profile picture could not be stored.');
+                }
+                $user->set('profile_picture', $filename);
+            }
 
             if ($users->save($user)) {
                 if ($signupBonusEnabled) {
@@ -185,10 +254,110 @@ class UsersController extends AppController
                 return $this->redirect(['action' => 'login']);
             }
 
+            if ($storedPicturePath !== null && is_file($storedPicturePath)) {
+                unlink($storedPicturePath);
+            }
             $this->Flash->error(__('The account could not be created. Please review the form.'));
         }
 
         $this->set(compact('user', 'signupBonusEnabled'));
+    }
+
+    /**
+     * Validate and read an optional profile-picture upload.
+     *
+     * @param \Psr\Http\Message\UploadedFileInterface|null $upload The upload.
+     * @return array{contents: string|null, extension: string|null, error: string|null}
+     */
+    protected function readProfilePicture(?UploadedFileInterface $upload): array
+    {
+        if ($upload === null || $upload->getError() === UPLOAD_ERR_NO_FILE) {
+            return ['contents' => null, 'extension' => null, 'error' => null];
+        }
+        if ($upload->getError() !== UPLOAD_ERR_OK) {
+            return ['contents' => null, 'extension' => null, 'error' => 'The profile picture could not be uploaded.'];
+        }
+        if (($upload->getSize() ?? 0) > 2 * 1024 * 1024) {
+            return ['contents' => null, 'extension' => null, 'error' => 'Choose an image no larger than 2 MB.'];
+        }
+
+        $stream = $upload->getStream();
+        $stream->rewind();
+        $contents = $stream->getContents();
+        if (strlen($contents) > 2 * 1024 * 1024) {
+            return ['contents' => null, 'extension' => null, 'error' => 'Choose an image no larger than 2 MB.'];
+        }
+
+        $image = getimagesizefromstring($contents);
+        $extensions = [
+            'image/jpeg' => 'jpg',
+            'image/png' => 'png',
+            'image/webp' => 'webp',
+        ];
+        $mimeType = is_array($image) ? (string)($image['mime'] ?? '') : '';
+        if (!isset($extensions[$mimeType])) {
+            return [
+                'contents' => null,
+                'extension' => null,
+                'error' => 'Choose a valid JPEG, PNG, or WebP image.',
+            ];
+        }
+
+        return ['contents' => $contents, 'extension' => $extensions[$mimeType], 'error' => null];
+    }
+
+    /**
+     * Check whether a username and/or email is still available.
+     *
+     * Used by the registration form for real-time availability feedback. The
+     * check is case-insensitive, matching how the unique rules enforce it.
+     *
+     * @return \Cake\Http\Response
+     */
+    public function checkAvailability(): \Cake\Http\Response
+    {
+        $users = $this->getTableLocator()->get('Users');
+        $username = trim((string)($this->request->getQuery('username') ?? ''));
+        $email = trim((string)($this->request->getQuery('email') ?? ''));
+
+        $usernameAvailable = true;
+        $emailAvailable = true;
+
+        // Case-insensitive lookups, matching the unique rules used on save.
+        if ($username !== '') {
+            $taken = $users->find()
+                ->where(['LOWER(Users.username) =' => mb_strtolower($username)])
+                ->count();
+            $usernameAvailable = $taken === 0;
+        }
+        if ($email !== '') {
+            $taken = $users->find()
+                ->where(['LOWER(Users.email) =' => mb_strtolower($email)])
+                ->count();
+            $emailAvailable = $taken === 0;
+        }
+
+        $payload = [
+            'username' => $username,
+            'email' => $email,
+            'username_available' => $usernameAvailable,
+            'email_available' => $emailAvailable,
+        ];
+
+        return $this->jsonResponse($payload);
+    }
+
+    /**
+     * Build a JSON response.
+     *
+     * @param array<string, mixed> $payload The payload.
+     * @return \Cake\Http\Response
+     */
+    protected function jsonResponse(array $payload): \Cake\Http\Response
+    {
+        return $this->response
+            ->withType('application/json')
+            ->withStringBody((string)json_encode($payload, JSON_THROW_ON_ERROR));
     }
 
     /**

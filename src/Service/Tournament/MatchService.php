@@ -9,6 +9,7 @@ use App\Model\Entity\TournamentRegistration;
 use App\Model\Entity\User;
 use App\Service\Chess\ChessEngine;
 use Cake\ORM\Locator\LocatorAwareTrait;
+use DateTimeInterface;
 use RuntimeException;
 
 /**
@@ -23,6 +24,7 @@ class MatchService
     use LocatorAwareTrait;
 
     private const SWISS_PAIRING_SEARCH_BUDGET = 20000;
+    private const MATCH_SLOT_MINUTES = 30;
 
     /**
      * @var \App\Service\Tournament\EliminationBracket
@@ -121,14 +123,18 @@ class MatchService
                 'black_player_id' => $black->get('user_id'),
                 'result' => 'Pending',
                 'termination' => null,
-                'status' => 'Live',
+                'status' => 'Pending',
                 'fen' => ChessEngine::START_FEN,
                 'moves' => [],
                 'white_time_ms' => $baseMillis,
                 'black_time_ms' => $baseMillis,
                 'increment_ms' => $incrementMillis,
                 'round_number' => 1,
-                'started_at' => date('Y-m-d H:i:s'),
+                'scheduled_at' => $this->scheduleSlot(
+                    (int)$white->get('user_id'),
+                    (int)$black->get('user_id'),
+                    $tournament,
+                ),
                 'created_at' => date('Y-m-d H:i:s'),
             ]);
 
@@ -141,6 +147,170 @@ class MatchService
         $tournaments->save($tournament);
 
         return $created;
+    }
+
+    /**
+     * Reserve the next available half-hour slot for both players.
+     *
+     * Existing pending games and games already in progress both reserve a
+     * window. This makes the reservation global across all contests.
+     *
+     * @param int $whitePlayerId White player.
+     * @param int $blackPlayerId Black player.
+     * @param \App\Model\Entity\Tournament $tournament Tournament.
+     * @return string SQL datetime for the reserved slot.
+     */
+    protected function scheduleSlot(int $whitePlayerId, int $blackPlayerId, Tournament $tournament): string
+    {
+        $matches = $this->getTableLocator()->get('Matches');
+        $interval = self::MATCH_SLOT_MINUTES * 60;
+        $now = time();
+        $tournamentStart = $this->timestamp($tournament->get('start_time')) ?? $now;
+        $candidate = $this->roundUpToSlot(max($now, $tournamentStart), $interval);
+
+        $existingMatches = $matches->find()
+            ->where([
+                'Matches.status IN' => ['Pending', 'Live'],
+                'OR' => [
+                    'Matches.white_player_id IN' => [$whitePlayerId, $blackPlayerId],
+                    'Matches.black_player_id IN' => [$whitePlayerId, $blackPlayerId],
+                ],
+            ])
+            ->all()
+            ->toList();
+
+        do {
+            $moved = false;
+            foreach ($existingMatches as $existingMatch) {
+                $existingStart = $this->timestamp($existingMatch->get('scheduled_at'))
+                    ?? $this->timestamp($existingMatch->get('started_at'))
+                    ?? $this->timestamp($existingMatch->get('created_at'))
+                    ?? $now;
+                $existingStart = max($existingStart, $now);
+
+                if ($candidate < $existingStart + $interval && $candidate + $interval > $existingStart) {
+                    $candidate = $this->roundUpToSlot($existingStart + $interval, $interval);
+                    $moved = true;
+                }
+            }
+        } while ($moved);
+
+        return date('Y-m-d H:i:s', $candidate);
+    }
+
+    /**
+     * Start a pending match when its reserved slot arrives.
+     *
+     * @param \App\Model\Entity\ArenaMatch $requestedMatch Match to start.
+     * @param \App\Model\Entity\User $user Requesting player.
+     * @return array{ok: bool, message: string, state: array<string, mixed>}
+     */
+    public function startScheduledMatch(ArenaMatch $requestedMatch, User $user): array
+    {
+        $matches = $this->getTableLocator()->get('Matches');
+
+        return $matches->getConnection()->transactional(function () use (
+            $matches,
+            $requestedMatch,
+            $user,
+        ): array {
+            $match = $matches->find()
+                ->where(['Matches.id' => $requestedMatch->get('id')])
+                ->epilog('FOR UPDATE')
+                ->first();
+            if ($match === null) {
+                return [
+                    'ok' => false,
+                    'message' => 'The match could not be found.',
+                    'state' => [],
+                ];
+            }
+
+            $userId = (int)$user->get('id');
+            if (
+                (int)$match->get('white_player_id') !== $userId
+                && (int)$match->get('black_player_id') !== $userId
+            ) {
+                return [
+                    'ok' => false,
+                    'message' => 'You are not a player of this match.',
+                    'state' => $this->state($match),
+                ];
+            }
+
+            if ($match->get('status') === 'Live') {
+                return [
+                    'ok' => true,
+                    'message' => 'The match is already underway.',
+                    'state' => $this->state($match),
+                ];
+            }
+            if ($match->get('status') !== 'Pending') {
+                return [
+                    'ok' => false,
+                    'message' => 'This match is already finished.',
+                    'state' => $this->state($match),
+                ];
+            }
+
+            $scheduledAt = $this->timestamp($match->get('scheduled_at'));
+            if ($scheduledAt === null) {
+                return [
+                    'ok' => false,
+                    'message' => 'This match does not have a scheduled time yet.',
+                    'state' => $this->state($match),
+                ];
+            }
+            if (time() < $scheduledAt) {
+                return [
+                    'ok' => false,
+                    'message' => 'You can start this match at its scheduled time.',
+                    'state' => $this->state($match),
+                ];
+            }
+
+            $match->set('status', 'Live');
+            $match->set('started_at', date('Y-m-d H:i:s'));
+            $matches->saveOrFail($match);
+
+            return [
+                'ok' => true,
+                'message' => 'The match has started.',
+                'state' => $this->state($match),
+            ];
+        });
+    }
+
+    /**
+     * Round a timestamp up to the next slot boundary.
+     *
+     * @param int $timestamp Timestamp to round.
+     * @param int $interval Slot length in seconds.
+     * @return int Rounded timestamp.
+     */
+    protected function roundUpToSlot(int $timestamp, int $interval): int
+    {
+        return intdiv($timestamp + $interval - 1, $interval) * $interval;
+    }
+
+    /**
+     * Convert a database or ORM datetime to a timestamp.
+     *
+     * @param mixed $value Date value.
+     * @return int|null
+     */
+    protected function timestamp(mixed $value): ?int
+    {
+        if ($value instanceof DateTimeInterface) {
+            return $value->getTimestamp();
+        }
+        if (is_string($value) && $value !== '') {
+            $timestamp = strtotime($value);
+
+            return $timestamp === false ? null : $timestamp;
+        }
+
+        return null;
     }
 
     /**
@@ -298,7 +468,7 @@ class MatchService
     }
 
     /**
-     * Persist one live elimination game.
+     * Persist one scheduled elimination game.
      *
      * @param \App\Model\Entity\Tournament $tournament Tournament.
      * @param int $roundNumber Round.
@@ -332,7 +502,7 @@ class MatchService
             'black_player_id' => $playerIds[1],
             'result' => 'Pending',
             'termination' => null,
-            'status' => 'Live',
+            'status' => 'Pending',
             'fen' => ChessEngine::START_FEN,
             'moves' => [],
             'white_time_ms' => $baseMillis,
@@ -343,7 +513,7 @@ class MatchService
             'is_tiebreak' => $isTiebreak,
             'is_third_place' => $isThirdPlace,
             'tiebreak_for_match_id' => $tiebreakForMatchId,
-            'started_at' => $now,
+            'scheduled_at' => $this->scheduleSlot($playerIds[0], $playerIds[1], $tournament),
             'created_at' => $now,
         ]);
 
@@ -859,14 +1029,18 @@ class MatchService
                 'black_player_id' => $black->get('user_id'),
                 'result' => 'Pending',
                 'termination' => null,
-                'status' => 'Live',
+                'status' => 'Pending',
                 'fen' => ChessEngine::START_FEN,
                 'moves' => [],
                 'white_time_ms' => $baseMillis,
                 'black_time_ms' => $baseMillis,
                 'increment_ms' => $incrementMillis,
                 'round_number' => $roundNumber,
-                'started_at' => $now,
+                'scheduled_at' => $this->scheduleSlot(
+                    (int)$white->get('user_id'),
+                    (int)$black->get('user_id'),
+                    $tournament,
+                ),
                 'created_at' => $now,
             ]);
             $matches->saveOrFail($match);
@@ -1467,6 +1641,56 @@ class MatchService
             ->orderBy(['Matches.round_number' => 'ASC', 'Matches.id' => 'ASC'])
             ->all()
             ->toList();
+
+        $byes = $this->getTableLocator()->get('TournamentByes')->find()
+            ->contain(['Users'])
+            ->where(['TournamentByes.tournament_id' => $tournament->get('id')])
+            ->orderBy(['TournamentByes.round_number' => 'ASC', 'TournamentByes.id' => 'ASC'])
+            ->all()
+            ->toList();
+
+        $rounds = [];
+        foreach ($rows as $match) {
+            $roundNumber = (int)$match->get('round_number');
+            if (!isset($rounds[$roundNumber])) {
+                $rounds[$roundNumber] = [
+                    'round' => $roundNumber,
+                    'matches' => [],
+                    'byes' => [],
+                ];
+            }
+            $rounds[$roundNumber]['matches'][] = [
+                'id' => (int)$match->get('id'),
+                'round' => $roundNumber,
+                'bracket_position' => (int)($match->get('bracket_position') ?? 0),
+                'is_tiebreak' => (bool)$match->get('is_tiebreak'),
+                'is_third_place' => (bool)$match->get('is_third_place'),
+                'status' => (string)$match->get('status'),
+                'result' => (string)($match->get('result') ?? ''),
+                'white' => [
+                    'id' => (int)$match->get('white_player_id'),
+                    'username' => (string)($match->get('white_player')['username'] ?? 'TBD'),
+                ],
+                'black' => [
+                    'id' => (int)$match->get('black_player_id'),
+                    'username' => (string)($match->get('black_player')['username'] ?? 'TBD'),
+                ],
+            ];
+        }
+        // Attach byes to their rounds.
+        foreach ($byes as $bye) {
+            $roundNumber = (int)$bye->get('round_number');
+            if (!isset($rounds[$roundNumber])) {
+                $rounds[$roundNumber] = ['round' => $roundNumber, 'matches' => [], 'byes' => []];
+            }
+            $rounds[$roundNumber]['byes'][] = [
+                'id' => (int)$bye->get('id'),
+                'round' => $roundNumber,
+                'user_id' => (int)$bye->get('user_id'),
+                'username' => (string)($bye->get('user')['username'] ?? 'TBD'),
+                'points_awarded' => (float)$bye->get('points_awarded'),
+            ];
+        }
 
         $rounds = [];
         foreach ($rows as $match) {

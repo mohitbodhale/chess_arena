@@ -16,6 +16,8 @@ use Cake\ORM\Entity;
  * @property string $email
  * @property string $password
  * @property string|null $plain_password
+ * @property string|null $mobile
+ * @property string|null $profile_picture
  * @property string|null $deposit_balance
  * @property string|null $winnings_balance
  * @property int|null $rating
@@ -77,6 +79,8 @@ class User extends Entity
         'email' => true,
         'password' => true,
         'plain_password' => true,
+        'mobile' => true,
+        'profile_picture' => true,
         'deposit_balance' => true,
         'winnings_balance' => true,
         'rating' => true,
